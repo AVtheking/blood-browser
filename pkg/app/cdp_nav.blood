@@ -46,8 +46,10 @@ priv fn navigate(mut c: Cdp, mut p: web.Page, frame: u32, url: str, referrer: st
             take_body(mut req, f)
         }
         // A service worker may answer for frames as it does for the page.
+        let start_ns = std.perf.now_ns()
         let id = p.host.start_control_navigation(move req)
         c.frames[frame].pending_request = id.raw
+        c.frames[frame].pending_start = start_ns
         c.frames[frame].pending_loader = loader.clone()
         return .Some("{\"frameId\":\"$fid\",\"loaderId\":\"$loader\"}")
     }
@@ -126,8 +128,9 @@ priv fn navigate(mut c: Cdp, mut p: web.Page, frame: u32, url: str, referrer: st
         take_body(mut req, f)
     }
     req.cache = c.net.reload
+    let start_ns = std.perf.now_ns()
     let id = p.host.start_control_navigation(move req)
-    c.nav = .Some(Nav { req: id.raw, frame, url: target, referrer: base.own(referrer), loader, session, cmd })
+    c.nav = .Some(Nav { req: id.raw, frame, url: target, referrer: base.own(referrer), loader, session, cmd, start_ns })
     .None
 }
 
@@ -193,7 +196,7 @@ priv fn nav_head(mut c: Cdp, mut p: web.Page, head: net.Head) {
                 redirect_upload(mut req, previous.req, head.status)
             }
             let id = p.host.start_control_navigation(move req)
-            c.nav = .Some(Nav { req: id.raw, url: to, hops: nav.hops + 1, frame: 0, referrer: nav.referrer.clone(), loader: nav.loader.clone(), session: nav.session, cmd: nav.cmd })
+            c.nav = .Some(Nav { req: id.raw, url: to, hops: nav.hops + 1, frame: 0, referrer: nav.referrer.clone(), loader: nav.loader.clone(), session: nav.session, cmd: nav.cmd, start_ns: nav.start_ns })
             return
         }
         nav_failed(mut c, mut p, "net::ERR_TOO_MANY_REDIRECTS")
@@ -228,7 +231,7 @@ priv fn nav_head(mut c: Cdp, mut p: web.Page, head: net.Head) {
     p.host.view.referrer = nav.referrer.clone()
     p.host.doc.url = nav.url.clone()
     p.host.commit_control_navigation(nav.req)
-    p.host.timing_control_navigation(nav.req, net.Request { url: nav.url.clone(), dest: .Document, mode: .Navigate })
+    p.host.timing_control_navigation(nav.req, net.Request { url: nav.url.clone(), dest: .Document, mode: .Navigate }, nav.start_ns)
     p.host.loads.insert(nav.req, web.Pending { doc: p.top, what: .Document })
     p.host.active += 1
     let waiting = backlog.any({ e => match e { .Head { id, .. } => id.raw == nav.req, _ => false } })
@@ -280,6 +283,7 @@ priv struct Nav {
     session: u32
     cmd: i64
     hops: u32 = 0
+    start_ns: u64
 }
 
 pub fn Cdp.lifecycle(mut c: Cdp, frame: u32, name: str) {
@@ -534,6 +538,7 @@ priv fn finish_frame_request(mut c: Cdp, mut p: web.Page, id: net.ReqId, respons
     let frame = ix.to_u32()
     c.frames[frame].pending_request = 0
     let loader = std.mem.take(mut c.frames[frame].pending_loader)
+    let start_ns = c.frames[frame].pending_start
     if response is .Some(head) && head.status != 204 && head.status != 205 {
         let field = web.header(head, "content-disposition")
         let mime = web.essence(web.header(head, "content-type"))
@@ -550,10 +555,9 @@ priv fn finish_frame_request(mut c: Cdp, mut p: web.Page, id: net.ReqId, respons
             c.frames[frame].loader = loader
             c.frames[frame].seen = Steps {}
             c.frames[frame].opens = 0
-            c.frames[frame].doc = p.commit_frame(c.frames[frame].doc, id, from, head.clone())
+            c.frames[frame].doc = p.commit_frame(c.frames[frame].doc, id, from, head.clone(), start_ns)
             p.host.enter(c.frames[frame].doc)
             p.host.commit_control_navigation(id.raw)
-            p.host.timing_control_navigation(id.raw, net.Request { url: head.url.clone(), dest: .Frame, mode: .Navigate })
             p.host.enter(p.top)
             return
         }

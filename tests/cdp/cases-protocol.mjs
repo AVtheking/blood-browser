@@ -132,7 +132,7 @@ t('buttonless mouse release leaves explicit touches alone', async ({ cdp, eq }) 
 });
 
 t('navigation tells its story in order', async ({ cdp, base, eq }) => { const p = await cdp.page(); await p.send('Page.enable'); await p.send('Page.setLifecycleEventsEnabled', { enabled: true }); await p.send('Runtime.enable'); await p.send('Network.enable'); await sleep(50); cdp.events.length = 0; const r = await p.send('Page.navigate', { url: base + '/' }); await cdp.waitAny(m => m.method === 'Page.lifecycleEvent' && m.params.name === 'load' && m.params.loaderId === r.loaderId); const want = ['Network.requestWillBeSent', 'Network.responseReceived', 'Runtime.executionContextsCleared', 'Page.frameNavigated', 'Runtime.executionContextCreated', 'Page.domContentEventFired', 'Page.loadEventFired']; const seen = []; for (const e of cdp.events) if (want.includes(e.method) && !seen.includes(e.method)) seen.push(e.method); eq(seen, want); const q = cdp.events.find(e => e.method === 'Network.requestWillBeSent').params; eq([q.requestId, q.type, q.frameId], [r.loaderId, 'Document', p.targetId]); });
-t('navigation timing is present over CDP after initial, repeat URL, and redirect navigations', async ({ cdp, base, eq }) => {
+t('navigation timing is present over CDP after initial, repeat URL, and redirect navigations', async ({ cdp, base, eq, ok }) => {
   const p = await cdp.page();
   const timing = async url => {
     await p.send('Page.navigate', { url });
@@ -142,6 +142,23 @@ t('navigation timing is present over CDP after initial, repeat URL, and redirect
   eq(await timing(base + '/'), '{"entries":1,"named":1,"type":"navigate","redirects":0}');
   eq(await timing(base + '/'), '{"entries":1,"named":1,"type":"navigate","redirects":0}');
   eq(await timing(base + '/redirect2'), '{"entries":1,"named":1,"type":"navigate","redirects":1}');
+  await p.send('Page.navigate', { url: base + '/slow?ms=180' });
+  const slow = JSON.parse((await p.send('Runtime.evaluate', { expression: `JSON.stringify((() => { const n=performance.getEntriesByType('navigation')[0]; return {fetchStart:n.fetchStart,responseStart:n.responseStart,duration:n.duration,responseStatus:n.responseStatus} })())` })).result.value);
+  ok(slow.responseStart > slow.fetchStart, JSON.stringify(slow));
+  ok(slow.duration >= slow.responseStart, JSON.stringify(slow));
+  eq(slow.responseStatus, 200);
+});
+t('subframe navigation timing records its response before its head is dispatched', async ({ cdp, base, eq, ok }) => {
+  const p = await cdp.page();
+  await p.send('Page.enable');
+  await p.send('Page.navigate', { url: base + '/timing-parent' });
+  await p.wait('Page.loadEventFired');
+  const tree = await p.send('Page.getFrameTree');
+  const child = tree.frameTree.childFrames[0].frame.id;
+  const value = (await p.send('Runtime.evaluate', { expression: `JSON.stringify((() => { const n=performance.getEntriesByType('navigation')[0]; return {responseStart:n.responseStart,responseStatus:n.responseStatus} })())`, contextId: (await p.send('Page.createIsolatedWorld', { frameId: child, worldName: 'timing-check' })).executionContextId })).result.value;
+  const timing = JSON.parse(value);
+  ok(timing.responseStart > 0, JSON.stringify(timing));
+  eq(timing.responseStatus, 200);
 });
 
 t('a link to this URL reloads without a same-document event', async ({ cdp, base, eq }) => {
