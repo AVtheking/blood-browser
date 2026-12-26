@@ -794,8 +794,17 @@ pub fn Ctx.layout_box(mut c: Ctx, b: u32, w: f32, h: f32, def: bool, cw: f32, ch
         own = within(own,lim)
         ih = fmax(own - bp - above,0.0)
     }
+    let generated_control = kind is .Replaced && c.t.boxes[b].first != NONE
     let content = match kind {
-        .Replaced => fmax(if h.is_nan() {
+        .Replaced => fmax(if generated_control {
+            // Generated content has normal layout side effects, but it does
+            // not replace this control's intrinsic or explicit height.
+            c.layout_root(b, iw, ih, ph, hi)
+            if h.is_nan() {
+                if c.has(b,W_FIELD) && c.ls[i].aspect > 0.0 && c.height_of(b,c.ls[i].height,ch).is_nan() { within(c.ratio_h(b,w),c.height_limits(b,ch)) }
+                else { c.replaced_size(b, cw, ch, w).1 }
+            } else { h } - bp
+        } else if h.is_nan() {
             // A control may be stretched to a width it wouldn't take by itself.
             if c.has(b,W_FIELD) && c.ls[i].aspect > 0.0 && c.height_of(b,c.ls[i].height,ch).is_nan() { within(c.ratio_h(b,w),c.height_limits(b,ch)) }
             else { c.replaced_size(b, cw, ch, w).1 }

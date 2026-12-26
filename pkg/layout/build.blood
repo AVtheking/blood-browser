@@ -369,6 +369,20 @@ priv fn enter(mut c: Ctx, mut b: Builder, doc: dom.Document, s: css.Styles, repl
                     c.w[x].nat = Replaced { w:size.w,h:size.h,ratio:0.0 }
                 }
             }
+            // Custom checkboxes and radios can generate ::before and ::after
+            // when their native appearance is disabled. Other replaced content
+            // (including other form controls and images) remains atomic.
+            let check = doc.attr(n,base.atom.TYPE) is .Some(kind) &&
+                (std.text.ascii_lower_str(base.own(kind)) == "checkbox" || std.text.ascii_lower_str(base.own(kind)) == "radio")
+            if doc.is_element(n,base.atom.INPUT) && check && s.pool[pool].appearance_none &&
+                (s.pseudos.contains((n.ix,css.Pseudo.Before)) || s.pseudos.contains((n.ix,css.Pseudo.After))) {
+                pseudo(mut c, mut b, doc, s, inner, n, .Before, abs, fix)
+                pseudo(mut c, mut b, doc, s, inner, n, .After, abs, fix)
+                // Generated boxes need normal flow construction even though
+                // the control itself remains a replaced box.
+                c.fix_children(inner)
+                c.w[inner].flags &= ~W_ROOT
+            }
             b.counters.truncate_scope(mark,b.level + 1)
             return
         }
