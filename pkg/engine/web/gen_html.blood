@@ -1750,7 +1750,7 @@ priv fn call_html_block_4(mut rt: js.Runtime, id: u32, base: u32, argc: u32) -> 
             // HTMLMediaElement.networkState
             1090 => {
                 let this = web.bind.this_node(mut rt, a, web.CLS_HTML_MEDIA_ELEMENT, web.CLS_HTML_MEDIA_ELEMENT_END)?
-                rt.ret = web.bind.int(web.HTMLMediaElement_network_state(rt.host.doc, this).to_i32())
+                rt.ret = web.bind.int(web.HTMLMediaElement_network_state(rt, this).to_i32())
             }
             // HTMLMediaElement.buffered
             1094 => {

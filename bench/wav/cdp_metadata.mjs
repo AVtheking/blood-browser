@@ -1,179 +1,247 @@
 import { spawn } from "node:child_process";
-import fs from "node:fs";
 import http from "node:http";
 import os from "node:os";
 import path from "node:path";
-const home = os.homedir(),
-  blood =
-    process.env.BLOOD_BROWSER ||
-    path.join(home, "source-build/bin/blood-browser"),
-  chrome =
-    process.env.CHROMIUM ||
-    path.join(
-      home,
-      ".cache/ms-playwright/chromium_headless_shell-1208/chrome-headless-shell-linux64/chrome-headless-shell",
-    );
-const out =
-    process.env.COMPAT_OUT ||
-    path.join("research", "out", `compat-${Date.now()}.jsonl`),
-  sleep = (ms) => new Promise((r) => setTimeout(r, ms));
-function wav() {
-  const b = Buffer.alloc(8044);
-  b.write("RIFF", 0);
-  b.writeUInt32LE(8036, 4);
-  b.write("WAVEfmt ", 8);
-  b.writeUInt32LE(16, 16);
-  b.writeUInt16LE(1, 20);
-  b.writeUInt16LE(1, 22);
-  b.writeUInt32LE(8000, 24);
-  b.writeUInt32LE(16000, 28);
-  b.writeUInt16LE(2, 32);
-  b.writeUInt16LE(16, 34);
-  b.write("data", 36);
-  b.writeUInt32LE(8000, 40);
-  return b;
-}
-const WAV = wav();
-const server = http.createServer((q, s) => {
-  if (q.url === "/sw.js") {
-    s.writeHead(200, { "Content-Type": "application/javascript" });
-    return s.end("self.addEventListener('install',()=>self.skipWaiting())");
+const blood =
+  process.env.BLOOD_BROWSER ||
+  path.join(os.homedir(), "source-build/bin/blood-browser");
+const wav = Buffer.alloc(8044);
+wav.write("RIFF", 0);
+wav.writeUInt32LE(8036, 4);
+wav.write("WAVEfmt ", 8);
+wav.writeUInt32LE(16, 16);
+wav.writeUInt16LE(1, 20);
+wav.writeUInt16LE(1, 22);
+wav.writeUInt32LE(8000, 24);
+wav.writeUInt32LE(16000, 28);
+wav.writeUInt16LE(2, 32);
+wav.writeUInt16LE(16, 34);
+wav.write("data", 36);
+wav.writeUInt32LE(8000, 40);
+let hits = {};
+const server = http.createServer((q, r) => {
+  hits[q.url] = (hits[q.url] || 0) + 1;
+  if (q.url === "/" || q.url === "/child") {
+    r.writeHead(200, { "content-type": "text/html" });
+    return r.end("<!doctype html><body>fixture</body>");
   }
-  if (q.url === "/tone.wav") {
-    s.writeHead(200, {
-      "Content-Type": "audio/wav",
-      "Content-Length": WAV.length,
-    });
-    return s.end(WAV);
+  if (q.url === "/tone.wav" || q.url === "/b.wav") {
+    r.writeHead(200, { "content-type": "audio/wav" });
+    return r.end(wav);
   }
+  if (q.url === "/a.wav")
+    return setTimeout(() => {
+      r.writeHead(200, { "content-type": "audio/wav" });
+      r.end(wav.subarray(0, 20));
+    }, 100);
   if (q.url === "/bad.wav") {
-    s.writeHead(200, { "Content-Type": "audio/wav", "Content-Length": 20 });
-    return s.end(WAV.subarray(0, 20));
+    r.writeHead(200, { "content-type": "audio/wav" });
+    return r.end(wav.subarray(0, 20));
   }
-  if (q.url === "/missing.wav") {
-    s.writeHead(404);
-    return s.end();
+  if (q.url === "/mime.wav") {
+    r.writeHead(200, { "content-type": "text/plain" });
+    return r.end(wav);
   }
-  s.writeHead(200, { "Content-Type": "text/html" });
-  s.end("<!doctype html><title>compat</title>");
+  r.writeHead(404);
+  r.end();
 });
 await new Promise((r) => server.listen(0, "127.0.0.1", r));
 const origin = `http://127.0.0.1:${server.address().port}`;
-const cases = {
-  wav: `await new Promise((resolve,reject)=>{let a=new Audio('/tone.wav'),t=setTimeout(()=>reject(Error('timeout')),4000);a.onloadedmetadata=()=>{clearTimeout(t);a.duration===0.5?resolve():reject(Error('duration '+a.duration))};a.onerror=()=>{clearTimeout(t);reject(Error('good error'))};a.load()})`,
-  bad: `await new Promise((resolve,reject)=>{let a=new Audio('/bad.wav'),t=setTimeout(()=>reject(Error('timeout')),4000);a.onerror=()=>{clearTimeout(t);resolve()};a.onloadedmetadata=()=>reject(Error('metadata'));a.load()})`,
-  missing: `await new Promise((resolve,reject)=>{let a=new Audio('/missing.wav'),t=setTimeout(()=>reject(Error('timeout')),4000);a.onerror=()=>{clearTimeout(t);resolve()};a.onloadedmetadata=()=>reject(Error('metadata'));a.load()})`,
-};
-
-async function launch() {
+function launch() {
   const p = spawn(blood, ["serve", "--cdp", "--port", "0"], {
     detached: true,
     stdio: ["ignore", "ignore", "pipe"],
   });
-  return await new Promise((resolve, reject) => {
-    const timer = setTimeout(() => fail(Error("CDP startup timeout")), 7000);
-    const fail = (error) => {
-      clearTimeout(timer);
-      try {
-        process.kill(-p.pid, "SIGKILL");
-      } catch {}
-      reject(error);
-    };
-    p.once("error", fail);
-    p.once("exit", (code) => fail(Error(`CDP exited ${code}`)));
-    p.stderr.on("data", (chunk) => {
-      const match = String(chunk).match(/DevTools listening on (ws:\/\/\S+)/);
-      if (match) {
-        clearTimeout(timer);
-        resolve({ p, ws: match[1] });
+  return new Promise((ok, no) => {
+    const t = setTimeout(() => bad(Error("startup")), 7000),
+      bad = (e) => {
+        clearTimeout(t);
+        try {
+          process.kill(-p.pid, "SIGKILL");
+        } catch {}
+        no(e);
+      };
+    p.once("error", bad);
+    p.once("exit", (c) => bad(Error("exit " + c)));
+    let stderr = "";
+    p.stderr.on("data", (x) => {
+      stderr += x;
+      let m = stderr.match(/DevTools listening on (ws:\/\/\S+)/);
+      if (m) {
+        clearTimeout(t);
+        ok({ p, ws: m[1] });
       }
     });
   });
 }
-async function run(code) {
+async function probe(code) {
   let e, ws;
   try {
     e = await launch();
     ws = new WebSocket(e.ws);
-    await new Promise((r) => (ws.onopen = r));
+    await new Promise((ok, no) => {
+      ws.onopen = ok;
+      ws.onerror = no;
+    });
     let id = 0,
-      pending = new Map();
+      pending = new Map(),
+      send = (m, p = {}, sessionId) =>
+        new Promise((ok, no) => {
+          let i = ++id,
+            t = setTimeout(() => no(Error(m + " timeout")), 7000);
+          pending.set(i, {
+            ok: (x) => {
+              clearTimeout(t);
+              ok(x);
+            },
+            no: (x) => {
+              clearTimeout(t);
+              no(x);
+            },
+          });
+          ws.send(JSON.stringify({ id: i, method: m, params: p, sessionId }));
+        });
     ws.onmessage = (x) => {
-      let d = JSON.parse(x.data);
-      if (d.id && pending.has(d.id)) {
-        let q = pending.get(d.id);
+      let d = JSON.parse(x.data),
+        q = pending.get(d.id);
+      if (q) {
         pending.delete(d.id);
-        d.error ? q.reject(Error(d.error.message)) : q.resolve(d.result);
+        d.error ? q.no(Error(d.error.message)) : q.ok(d.result);
       }
     };
-    let send = (m, p = {}, s) =>
-      new Promise((resolve, reject) => {
-        let i = ++id,
-          t = setTimeout(() => {
-            pending.delete(i);
-            reject(Error(`timeout ${m}`));
-          }, 7000);
-        pending.set(i, {
-          resolve: (x) => {
-            clearTimeout(t);
-            resolve(x);
-          },
-          reject: (x) => {
-            clearTimeout(t);
-            reject(x);
-          },
-        });
-        ws.send(
-          JSON.stringify({
-            id: i,
-            method: m,
-            params: p,
-            ...(s ? { sessionId: s } : {}),
-          }),
-        );
-      });
-    let t = await send("Target.createTarget", { url: origin }),
-      a = await send("Target.attachToTarget", {
-        targetId: t.targetId,
+    let target = await send("Target.createTarget", { url: origin }),
+      session = await send("Target.attachToTarget", {
+        targetId: target.targetId,
         flatten: true,
       }),
-      call = (m, p = {}) => send(m, p, a.sessionId);
+      call = (method, params) => send(method, params, session.sessionId);
     await call("Runtime.enable");
     await call("Page.navigate", { url: origin });
-    await sleep(100);
-    let r = await call("Runtime.evaluate", {
-      expression: `(async()=>{try{${code};return {ok:true}}catch(e){return {ok:false,error:String(e)}}})()`,
+    await new Promise((r) => setTimeout(r, 100));
+    const r = await call("Runtime.evaluate", {
+      expression: `(async()=>{${code}})().then(()=>({ok:true}),e=>({ok:false,error:String(e)}))`,
       awaitPromise: true,
       returnByValue: true,
     });
-    let v = r.result?.value;
-    if (r.exceptionDetails)
-      return { ok: false, error: r.exceptionDetails.text || "exception" };
-    return v?.ok
-      ? { ok: true }
-      : { ok: false, error: v?.error || r.result?.description || "false" };
+    return r.result?.value || { ok: false, error: "no value" };
   } catch (x) {
-    return { ok: false, error: String(x.message || x) };
+    return { ok: false, error: String(x) };
   } finally {
     try {
       ws?.close();
     } catch {}
     try {
-      if (e?.p?.pid) process.kill(-e.p.pid, "SIGKILL");
+      process.kill(-e.p.pid, "SIGKILL");
     } catch {}
   }
 }
-let rows = [];
-for (let pass = 0; pass < 2; pass++)
-  for (let [n, code] of Object.entries(cases))
-    for (let engine of ["blood"]) {
-      let r = await run(code);
-      rows.push({ pass, case: n, engine, ...r });
-      console.log(pass, engine, n, r.ok, r.error || "");
+async function check(name) {
+  const assert = (v, msg) => {
+    if (!v) throw Error(msg);
+  };
+  const pause = (ms) => new Promise((r) => setTimeout(r, ms));
+  const load = (a, expectError = false) =>
+    new Promise((ok, no) => {
+      const t = setTimeout(() => no(Error("event timeout")), 1800);
+      a.onerror = () => {
+        clearTimeout(t);
+        expectError ? ok() : no(Error("unexpected error"));
+      };
+      a.onloadedmetadata = () => {
+        clearTimeout(t);
+        expectError ? no(Error("unexpected metadata")) : ok();
+      };
+      a.load();
+    });
+  let a = new Audio("/tone.wav");
+  if (name === "invalid") {
+    for (const path of ["/bad.wav", "/missing.wav", "/mime.wav", ""]) {
+      a.src = path;
+      await load(a, true);
+      assert(
+        a.networkState === 3 &&
+          a.readyState === 0 &&
+          a.error &&
+          Number.isNaN(a.duration),
+        "error state",
+      );
     }
-fs.mkdirSync(path.dirname(out), { recursive: true });
-fs.writeFileSync(out, rows.map(JSON.stringify).join("\n") + "\n", {
-  flag: "wx",
-});
+    return;
+  }
+  if (name === "child") {
+    a.removeAttribute("src");
+    a.innerHTML = '<source><source src="/bad.wav"><source src="/tone.wav">';
+  }
+  if (name === "reset") {
+    await load(a);
+    a.removeAttribute("src");
+    a.load();
+    assert(
+      a.currentSrc === "" &&
+        a.error === null &&
+        a.networkState === 0 &&
+        a.readyState === 0 &&
+        Number.isNaN(a.duration),
+      "reset",
+    );
+    return;
+  }
+  if (name === "frame") {
+    const f = document.createElement("iframe");
+    await new Promise((ok) => {
+      f.onload = () => ok();
+      f.src = "/child";
+      document.body.appendChild(f);
+    });
+    a = new f.contentWindow.Audio("/tone.wav");
+  }
+  let events = "";
+  a.ondurationchange = () => {
+    events += "d";
+    if (name === "reload" && events === "d") {
+      a.src = "/b.wav";
+      a.load();
+    }
+  };
+  if (name === "stale") {
+    a.src = "/a.wav";
+    a.load();
+    a.src = "/b.wav";
+  }
+  a.addEventListener("loadedmetadata", () => {
+    events += "m";
+  });
+  a.addEventListener("error", () => {
+    events += "e";
+  });
+  await load(a);
+  if (name === "stale" || name === "reload") {
+    await pause(220);
+    assert(a.currentSrc.endsWith("/b.wav"), "currentSrc");
+  }
+  assert(
+    a.duration === 0.5 &&
+      a.error === null &&
+      a.readyState === 1 &&
+      a.networkState === 1,
+    "bad metadata " + [a.duration, a.error, a.readyState, a.networkState],
+  );
+  assert(events === (name === "reload" ? "ddm" : "dm"), "events " + events);
+}
+const rows = [];
+for (const name of [
+  "good",
+  "invalid",
+  "child",
+  "reset",
+  "stale",
+  "reload",
+  "frame",
+]) {
+  const t = performance.now();
+  const result = await probe(`await (${check})(${JSON.stringify(name)})`);
+  rows.push({ name, ...result, ms: Math.round(performance.now() - t) });
+}
+console.log(JSON.stringify({ rows, hits }));
 server.close();
 if (rows.some((r) => !r.ok)) process.exitCode = 1;

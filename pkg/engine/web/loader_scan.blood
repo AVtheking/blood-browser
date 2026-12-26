@@ -205,9 +205,7 @@ priv fn discover(mut h: Host, n: base.NodeId) {
         }
         _ => return
     }
-    if tag == base.atom.AUDIO {
-        // Do not fetch without an explicit request; `load()` starts metadata.
-    } else if tag == base.atom.IMG || tag == base.atom.INPUT || tag == base.atom.VIDEO {
+    if tag == base.atom.IMG || tag == base.atom.INPUT || tag == base.atom.VIDEO {
         if h.o.visuals && connected(h.doc, n) {
             // The scan also comes past what scripts made: `decide_images` has seen to that, or will.
             if tag == base.atom.IMG && undecided_image(h, n) { return }

@@ -1,5 +1,4 @@
-/// No audio/video decoder is available. Report HAVE_NOTHING, never invent
-/// metadata or advance playback, and reject play() with NotSupportedError.
+/// Explicit load() can read PCM WAV metadata. No decoder or playback is available.
 namespace web
 
 pub struct TimeRanges {}
@@ -21,11 +20,13 @@ pub fn HTMLMediaElement_ready_state(mut rt: js.Runtime, this: base.NodeId) -> u1
     let i = media_ix(mut rt.host, this)
     if rt.host.html_api.media[i].duration.is_finite() { 1 } else { 0 }
 }
-pub fn HTMLMediaElement_network_state(d: dom.Document, this: base.NodeId) -> u16 {
-    if has_html(d, this, "src") || d.find(this, base.atom.SOURCE).is_some() { 3 } else { 0 }
+pub fn HTMLMediaElement_network_state(rt: js.Runtime, this: base.NodeId) -> u16 { media_network_state(rt.host, this) }
+pub fn media_network_state(h: Host, this: base.NodeId) -> u16 {
+    if h.html_api.media_ix.get_view(html_key(h, this)) is .Some(i) { return h.html_api.media[i].network }
+    0
 }
 pub fn HTMLMediaElement_error(mut rt: js.Runtime, this: base.NodeId) -> Handle {
-    if HTMLMediaElement_network_state(rt.host.doc, this) == 3 { add_media_error(mut rt, MediaError {}) } else { NO_HANDLE }
+    if media_network_state(rt.host, this) == 3 { add_media_error(mut rt, MediaError {}) } else { NO_HANDLE }
 }
 pub fn MediaError_code() -> u16 { 4 }
 pub fn MediaError_message() -> str { "No supported media decoder" }
@@ -61,6 +62,11 @@ pub struct HtmlMedia {
     pub source: Option<js.Root> = .None
     pub tracks: Option<js.Root> = .None
     pub track: Option<js.Root> = .None
+    pub node: base.NodeId = base.NO_NODE
+    pub candidates: Vec<str> = []
+    pub generation: u64 = 0
+    /// NETWORK_EMPTY, NETWORK_IDLE, NETWORK_LOADING, NETWORK_NO_SOURCE
+    pub network: u16 = 0
     pub url: str = ""
     pub duration: f64 = std.f64.NAN
 }
@@ -69,8 +75,7 @@ priv fn media_ix(mut h: Host, n: base.NodeId) -> u32 {
     if h.html_api.media_ix.get_view(key) is .Some(i) { return i.to_owned() }
     let i = h.html_api.media.len().to_u32()
     h.html_api.media_ix.insert(key, i)
-    h.html_api.media.push(HtmlMedia { muted: has_html(h.doc, n, "muted") })
-    h.html_api.media_nodes.push(n)
+    h.html_api.media.push(HtmlMedia { node: n, muted: has_html(h.doc, n, "muted") })
     i
 }
 pub fn HTMLMediaElement_volume(mut rt: js.Runtime, this: base.NodeId) -> f64 {
@@ -262,43 +267,90 @@ pub fn pcm_wav_metadata(bytes: [u8]) -> Option<WavMetadata> {
     let end = std.bytes.load_u32_le(bytes,4).to_u64() + 8
     if end > bytes.len() || end < 12 { return .None }
     let at: u64 = 12
-    let fmt: Option<(u16,u16,u32,u32,u16)> = .None
+    let fmt: Option<u64> = .None
     let data: Option<u32> = .None
-    while at + 8 <= end {
-        let size = std.bytes.load_u32_le(bytes,at+4).to_u64()
+    while at < end {
+        if end - at < 8 { return .None }
+        let size = std.bytes.load_u32_le(bytes, at + 4).to_u64()
         let body = at + 8
         if size > end - body { return .None }
-        if bytes[at..at+4] == b"fmt " && fmt.is_none() {
-            if size < 16 { return .None }
-            fmt = .Some((std.bytes.load_u16_le(bytes,body),std.bytes.load_u16_le(bytes,body+2),std.bytes.load_u32_le(bytes,body+4),std.bytes.load_u32_le(bytes,body+8),std.bytes.load_u16_le(bytes,body+12)))
-        } else if bytes[at..at+4] == b"data" && data.is_none() { data = .Some(size.to_u32()) }
-        let next = body + size + (size & 1)
-        if next > end && !(bytes[at..at+4] == b"data" && body + size == end) { return .None }
-        at = next
+        if bytes[at..at+4] == b"fmt " {
+            if size < 16 || fmt.is_some() { return .None }
+            fmt = .Some(body)
+        } else if bytes[at..at+4] == b"data" && data.is_none() {
+            data = .Some(size.to_u32())
+        }
+        at = body + size + (size & 1)
+        if at > end { return .None }
     }
-    let .Some(f) = fmt else { return .None }; let .Some(data_size) = data else { return .None }
-    if std.bytes.load_u16_le(bytes,12 + 8 + 14) != 16 { return .None }
-    if f.0 != 1 || f.1 == 0 || f.2 == 0 || f.3 == 0 || f.4 == 0 || f.4.to_u32() != f.1.to_u32()*2 || f.3.to_u64() != f.2.to_u64()*f.4.to_u64() || data_size.to_u64()%f.4.to_u64()!=0 { return .None }
-    .Some(WavMetadata { duration:data_size.to_f64()/f.3.to_f64(), channels:f.1, sample_rate:f.2 })
+    let .Some(f) = fmt else { return .None }
+    let .Some(data_size) = data else { return .None }
+    let channels = std.bytes.load_u16_le(bytes, f + 2)
+    let rate = std.bytes.load_u32_le(bytes, f + 4)
+    let byte_rate = std.bytes.load_u32_le(bytes, f + 8)
+    let align = std.bytes.load_u16_le(bytes, f + 12)
+    if std.bytes.load_u16_le(bytes, f) != 1 || std.bytes.load_u16_le(bytes, f + 14) != 16 { return .None }
+    if channels == 0 || rate == 0 || align.to_u32() != channels.to_u32() * 2 ||
+        byte_rate.to_u64() != rate.to_u64() * align.to_u64() || data_size % align.to_u32() != 0 { return .None }
+    .Some(WavMetadata { duration: data_size.to_f64() / byte_rate.to_f64(), channels, sample_rate: rate })
 }
 
-
-pub fn media_request(mut h: Host, n: base.NodeId) {
+priv fn media_request(mut h: Host, n: base.NodeId) {
     let i = media_ix(mut h, n)
+    h.html_api.media[i].generation += 1
+    let generation = h.html_api.media[i].generation
     h.html_api.media[i].duration = std.f64.NAN
-    let src = attr_or_empty(h.doc, n, base.atom.SRC)
-    if src.is_empty() { let child = h.doc.find(n, base.atom.SOURCE); if child.is_some() { src = attr_or_empty(h.doc, child, base.atom.SRC) } else { return } }
-    if src.is_empty() { if h.o.scripts { h.view.scripts.media_events.push((n, "error")) }; return }
-    let .Some(url) = h.resolve(src) else { if h.o.scripts { h.view.scripts.media_events.push((n, "error")) }; return }
-    h.html_api.media[i].url = url.clone()
-    let _ = h.request(net.Request { url, dest: .Media, mode: if h.doc.has_attr(n, base.atom.CROSSORIGIN) { .Cors } else { .NoCors }, credentials: if attr_or_empty(h.doc,n,base.atom.CROSSORIGIN) == "use-credentials" { .Include } else { .SameOrigin }, referrer: h.doc.url.clone() }, .Media(i))
+    h.html_api.media[i].url = ""
+    h.html_api.media[i].network = 0
+    // Snapshot only direct source children, in reverse so pop() tries
+    // them in document order. A present src always takes precedence.
+    let candidates: Vec<str> = []
+    if h.doc.has_attr(n, base.atom.SRC) {
+        candidates.push(base.own(attr_or_empty(h.doc, n, base.atom.SRC)))
+    } else {
+        let child = h.doc.at(n).last
+        while child.is_some() {
+            if h.doc.is_element(child, base.atom.SOURCE) {
+                candidates.push(base.own(attr_or_empty(h.doc, child, base.atom.SRC)))
+            }
+            child = h.doc.at(child).prev
+        }
+    }
+    h.html_api.media[i].candidates = move candidates
+    if !h.html_api.media[i].candidates.is_empty() { next_media_source(mut h, i, generation) }
 }
 
-pub fn media_arrived(mut h: Host, i: u32, bytes: Option<Vec<u8>>) {
-    if i >= h.html_api.media_nodes.len() { return }
-    let n = h.html_api.media_nodes[i].clone()
+priv fn next_media_source(mut h: Host, i: u32, generation: u64) {
+    let n = h.html_api.media[i].node
+    while !h.html_api.media[i].candidates.is_empty() {
+        let src = h.html_api.media[i].candidates.pop() ?? ""
+        if src.is_empty() { continue }
+        let .Some(url) = h.resolve(src) else { continue }
+        h.html_api.media[i].url = url.clone()
+        h.html_api.media[i].network = 2
+        let cors = h.doc.has_attr(n, base.atom.CROSSORIGIN)
+        let credentials = lower(attr_or_empty(h.doc, n, base.atom.CROSSORIGIN)) == "use-credentials"
+        let id = h.request(net.Request {
+            url, dest: .Media, mode: if cors { .Cors } else { .NoCors },
+            credentials: if !cors || credentials { .Include } else { .SameOrigin },
+            referrer: h.doc.url.clone()
+        }, .Media { ix: i, generation })
+        data_request(mut h, id)
+        return
+    }
+    h.html_api.media[i].network = 3
+    if h.o.scripts { h.view.scripts.media_events.push((i, generation, "error")) }
+}
+
+priv fn media_arrived(mut h: Host, i: u32, generation: u64, bytes: Option<Vec<u8>>) {
+    if i >= h.html_api.media.len() || h.html_api.media[i].generation != generation { return }
     if bytes is .Some(data) && pcm_wav_metadata(data) is .Some(info) {
         h.html_api.media[i].duration = info.duration
-        if h.o.scripts { h.view.scripts.media_events.push((n, "durationchange")); h.view.scripts.media_events.push((n, "loadedmetadata")) }
-    } else if h.o.scripts { h.view.scripts.media_events.push((n, "error")) }
+        h.html_api.media[i].network = 1
+        if h.o.scripts {
+            h.view.scripts.media_events.push((i, generation, "durationchange"))
+            h.view.scripts.media_events.push((i, generation, "loadedmetadata"))
+        }
+        h.html_api.media[i].candidates.clear()
+    } else { next_media_source(mut h, i, generation) }
 }

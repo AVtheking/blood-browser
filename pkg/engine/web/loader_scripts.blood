@@ -36,7 +36,7 @@ pub struct Scripts {
     pub items: Vec<Script> = []
     pub resources: Vec<(base.NodeId, bool)> = []
     /// Media events belong to this document, never the currently-entered sibling frame.
-    pub media_events: Vec<(base.NodeId, str)> = []
+    pub media_events: Vec<(u32, u64, str)> = []
     pub images: Map<u32, Vec<base.NodeId>> = Map.new()
     pub callbacks: Map<u32, Timer> = Map.new()
     /// Child-list records between parser yields. Empty on pages without
@@ -229,7 +229,15 @@ priv fn script_tasks(mut p: Page) -> bool {
             changed = true
         }
         let media_events = std.mem.take(mut p.host.view.scripts.media_events)
-        for e in media_events { fire(mut p, e.1, e.0); changed = true }
+        let opened = p.host.view.scripts.opens
+        for (ix, generation, kind) in media_events {
+            if p.host.view.scripts.opens != opened { break }
+            // A durationchange handler can start a different load before loadedmetadata.
+            if ix >= p.host.html_api.media.len() || p.host.html_api.media[ix].generation != generation { continue }
+            let n = p.host.html_api.media[ix].node
+            fire(mut p, kind, n)
+            changed = true
+        }
         let finished = std.mem.take(mut p.host.view.scripts.resources)
         let before = p.host.view.scripts.opens
         for r in finished {
