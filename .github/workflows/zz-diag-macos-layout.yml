@@ -30,30 +30,21 @@ jobs:
           time ./install.sh toolchain
       - name: Diag dir
         run: mkdir -p "$RUNNER_TEMP/diag"
-      - name: sample the real case live (macOS)
+      - name: Before and after on one runner (macOS)
         shell: bash
+        env:
+          BLOOD_NO_VERDICT_CACHE: '1'
         run: |
           set +e +o pipefail
           export PATH="$HOME/.blood/bin:$PATH"
-          D="$RUNNER_TEMP/diag"
-          blood test pkg/layout -k "layout.text beyond the limit is left out and the tree says so" --exact --slowest 3 --timeout='layout.text beyond the limit is left out and the tree says so=150' > "$D/real.txt" 2>&1 &
-          bt=$!
-          for _ in $(seq 1 600); do f=$(find .blood -path '*k2-tests*' -name '*.bin' 2>/dev/null | head -1); [[ -n "$f" ]] && break; sleep 0.2; done
-          sleep 3
-          pid=$(ps -axro pid=,command= | awk '$2 ~ /k2-tests/ {print $1; exit}')
-          echo "pid=$pid"
-          ps -o pid,rss,command -p "$pid" | cut -c1-200
-          exe=$(ps -o command= -p "$pid" | awk '{print $1}')
-          cp "$exe" "$D/selected.bin"
-          sample "$pid" 10 1 -mayDie -file "$D/sample-real.txt" >/dev/null 2>&1 || echo "sample failed: $?"
-          wait $bt
-          cat "$D/real.txt" | tail -8
-          echo "--- top of stack"
-          sed -n '/Sort by top of stack/,$p' "$D/sample-real.txt" | head -40 | sed -E 's/[(]in [0-9a-f]{64}[.]bin[)]//' | cut -c1-160
-          echo "--- the real case again at the default deadline"
-          blood test pkg/layout -k "layout.text beyond the limit is left out and the tree says so" --exact --slowest 3 2>&1 | tail -4
-          echo "--- scale probes"
-          blood test pkg/layout -k "diag scale" --slowest 10 2>&1 | tail -10
+          T='layout.text beyond the limit is left out and the tree says so'
+          blood test pkg/fonts -k "table searches find every entry" -k "character properties" --slowest 3 2>&1 | tail -4
+          for i in 1 2; do echo "=== AFTER run $i (default deadline)"; /usr/bin/time -l blood test pkg/layout -k "$T" --exact --slowest 3 2>&1 | grep -E "ok |FAIL|timed out|ms  |real|maximum resident|peak memory"; done
+          git fetch -q --depth=1 origin a01bcd6d0bd8ded9e04ef01ab0e64e1e1a37e4c3 || git fetch -q --depth=1 origin main
+          git show FETCH_HEAD:pkg/fonts/chars.blood > pkg/fonts/chars.blood
+          git diff --stat
+          for i in 1 2; do echo "=== BEFORE run $i (deadline raised to 150 s to measure)"; /usr/bin/time -l blood test pkg/layout -k "$T" --exact --slowest 3 --timeout="$T=150" 2>&1 | grep -E "ok |FAIL|timed out|ms  |real|maximum resident|peak memory"; done
+          sysctl vm.swapusage
       - uses: actions/upload-artifact@v7
         if: always()
         with:
