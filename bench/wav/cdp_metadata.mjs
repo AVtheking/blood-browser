@@ -46,6 +46,14 @@ const server = http.createServer((q, s) => {
     });
     return s.end(WAV);
   }
+  if (q.url === "/bad.wav") {
+    s.writeHead(200, { "Content-Type": "audio/wav", "Content-Length": 20 });
+    return s.end(WAV.subarray(0, 20));
+  }
+  if (q.url === "/missing.wav") {
+    s.writeHead(404);
+    return s.end();
+  }
   s.writeHead(200, { "Content-Type": "text/html" });
   s.end("<!doctype html><title>compat</title>");
 });
