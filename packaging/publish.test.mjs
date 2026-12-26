@@ -100,11 +100,8 @@ test('the real publish command treats npm/<file>.tgz as a local tarball', async 
   writeFileSync('npmrc', '');
   const env = { ...process.env, npm_config_userconfig: join(dir, 'npmrc'), GIT_SSH_COMMAND: 'false', GIT_TERMINAL_PROMPT: '0' };
   execFileSync('npm', ['pack', '--pack-destination', '../npm'], { cwd: 'probe', env, stdio: 'ignore' });
-  const seen = [];
-  const server = createServer((req, res) => {
-    seen.push(req.method + ' ' + req.url);
-    res.writeHead(404, { 'content-type': 'application/json' }).end('{}');
-  });
+  // Some npm versions ask the registry whether the version exists during a dry run; answer that it does not.
+  const server = createServer((req, res) => res.writeHead(404, { 'content-type': 'application/json' }).end('{}'));
   await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
   t.after(() => server.close());
   const to = 'http://127.0.0.1:' + server.address().port + '/';
@@ -119,7 +116,6 @@ test('the real publish command treats npm/<file>.tgz as a local tarball', async 
   assert.equal(status, 0, output);
   assert.doesNotMatch(output, /ls-remote|Permission denied/);
   assert.match(output, /\+ @context-dot-dev\/blood-browser-probe@0\.1\.2/);
-  assert.ok(seen.includes('GET /@context-dot-dev%2fblood-browser-probe'), seen.join('\n'));
 });
 
 test('registry reads bypass the CDN cache and allow only a new Windows package to be missing', async t => {
