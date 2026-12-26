@@ -38,18 +38,17 @@ jobs:
           D="$RUNNER_TEMP/diag"
           blood test pkg/layout -k "layout.text beyond the limit is left out and the tree says so" --exact --slowest 3 --timeout='layout.text beyond the limit is left out and the tree says so=150' > "$D/real.txt" 2>&1 &
           bt=$!
-          pid=
-          for _ in $(seq 1 2400); do pid=$( (pgrep -x selected.bin || true) | head -1); [[ -n "$pid" ]] && break; sleep 0.05; done
+          sleep 25
+          echo "--- busiest processes"
+          ps -axro pid=,pcpu=,rss=,command= | head -8 | cut -c1-250
+          pid=$(ps -axro pid=,command= | awk '$2 !~ /(sample|ps|awk)$/ {print $1; exit}')
           echo "pid=$pid"
-          if [[ -n "$pid" ]]; then
-            ps -o pid,rss,command -p "$pid" || true
-            exe=$(ps -o command= -p "$pid" | awk '{print $1}' || true)
-            echo "exe=$exe"
-            cp "$exe" "$D/selected.bin" || true
-            sleep 2
-            sample "$pid" 20 1 -mayDie -file "$D/sample-real.txt" >/dev/null 2>&1 || echo "sample failed: $?"
-            ps -o pid,rss,vsz,time,command -p "$pid" || true
-          fi
+          ps -o pid,rss,command -p "$pid" || true
+          exe=$(ps -o command= -p "$pid" | awk '{print $1}' || true)
+          echo "exe=$exe"
+          cp "$exe" "$D/selected.bin" || true
+          sample "$pid" 15 1 -mayDie -file "$D/sample-real.txt" >/dev/null 2>&1 || echo "sample failed: $?"
+          ps -o pid,rss,vsz,time,command -p "$pid" || true
           wait $bt || true
           cat "$D/real.txt" | tail -20
           echo "--- top of stack"
