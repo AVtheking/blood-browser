@@ -300,7 +300,8 @@ priv fn proxy_prompt(mut c: Cdp, mut p: web.Page, id: net.ReqId, challenge: str)
 priv fn proxy_for_prompt(config: CdpPageConfig, url: str) -> Option<net.Proxy> {
     let trial = net.Config {}
     try { set_proxies(mut trial, config.proxy)? } catch { web.LoadError { .. } => return .None }
-    trial.proxy_to(url.starts_with("https://"))
+    let parsed = std.url.parse(url) catch { std.Malformed { .. } => return .None }
+    trial.proxy_to(parsed.scheme == "https")
 }
 
 priv fn retry_proxy(mut c: Cdp, mut p: web.Page, id: net.ReqId, req: net.Request, user: str, password: str) {

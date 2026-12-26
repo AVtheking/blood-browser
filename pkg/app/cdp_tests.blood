@@ -29,6 +29,8 @@ test "proxy auth uses the route selected for the challenged request" {
     let proxy = proxy_for_prompt(config, "https://target.example/path") ?? fail CdpError { code: 0, message: "missing HTTPS proxy" }
     assert proxy.scheme == "https" && proxy.host == "proxy.example" && proxy.port == 8443
     assert proxy_for_prompt(config, "http://target.example/path").is_none()
+    let uppercase = proxy_for_prompt(config, "HTTPS://target.example/path") ?? fail CdpError { code: 0, message: "missing uppercase HTTPS proxy" }
+    assert uppercase.scheme == "https" && uppercase.host == "proxy.example"
 }
 
 test "frames between the processes survive arriving in pieces" {
