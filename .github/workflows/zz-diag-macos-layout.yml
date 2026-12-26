@@ -30,42 +30,29 @@ jobs:
           time ./install.sh toolchain
       - name: Diag dir
         run: mkdir -p "$RUNNER_TEMP/diag"
-      - name: sample the real case live (macOS)
-        if: runner.os == 'macOS'
+      - name: Table lookup experiment (macOS)
         shell: bash
         run: |
           set +e +o pipefail
           export PATH="$HOME/.blood/bin:$PATH"
           D="$RUNNER_TEMP/diag"
-          blood test pkg/layout -k "layout.text beyond the limit is left out and the tree says so" --exact --slowest 3 --timeout='layout.text beyond the limit is left out and the tree says so=150' > "$D/real.txt" 2>&1 &
-          bt=$!
-          sleep 25
-          echo "--- busiest processes"
-          ps -axro pid=,pcpu=,rss=,command= | head -8 | cut -c1-250
-          pid=$(ps -axro pid=,command= | awk '$2 !~ /(sample|ps|awk)$/ {print $1; exit}')
-          echo "pid=$pid"
-          ps -o pid,rss,command -p "$pid" || true
-          exe=$(ps -o command= -p "$pid" | awk '{print $1}' || true)
-          echo "exe=$exe"
-          cp "$exe" "$D/selected.bin" || true
-          sample "$pid" 15 1 -mayDie -file "$D/sample-real.txt" >/dev/null 2>&1 || echo "sample failed: $?"
-          ps -o pid,rss,vsz,time,command -p "$pid" || true
-          wait $bt || true
-          cat "$D/real.txt" | tail -20
-          echo "--- top of stack"
-          sed -n '/Sort by top of stack/,$p' "$D/sample-real.txt" | head -45 || true
-          echo "--- call graph"
-          sed -n '/Call graph:/,/Total number in stack/p' "$D/sample-real.txt" | head -400 | cut -c1-260 || true
-      - name: Allocator toggles on the captured binary (macOS)
-        if: runner.os == 'macOS'
-        shell: bash
-        run: |
-          set +e +o pipefail
-          cd "$RUNNER_TEMP/diag"
-          ls -l selected.bin || exit 0
-          echo "== default"; /usr/bin/time -l ./selected.bin 0 2>&1 | grep -E 'real|maximum resident|peak memory|page reclaims' || true
-          echo "== MallocNanoZone=0"; MallocNanoZone=0 /usr/bin/time -l ./selected.bin 0 2>&1 | grep -E 'real|maximum resident|peak memory|page reclaims' || true
-          echo "== MallocZeroOnFree=0"; MallocZeroOnFree=0 /usr/bin/time -l ./selected.bin 0 2>&1 | grep -E 'real|maximum resident|peak memory|page reclaims' || true
+          ( for _ in $(seq 1 3000); do
+              f=$(find .blood -path '*k2-tests*' -name '*.bin' 2>/dev/null | head -1)
+              if [[ -n "$f" ]]; then sleep 0.5; cp "$f" "$D/selected.bin"; echo "copied $f"; break; fi
+              sleep 0.1
+            done ) &
+          poll=$!
+          /usr/bin/time -l blood test pkg/fonts -k "diag table" -k "diag tablz" --slowest 10 2>&1 | tail -30
+          wait $poll
+          ls -l "$D"
+          if [[ -f "$D/selected.bin" ]]; then
+            for f in char_props diag_v1 diag_search diag_v3; do
+              sym=$(nm "$D/selected.bin" | grep -E "fonts_fonts\.$f\\$" | grep -v entry | awk '{print $3}' | head -1)
+              echo "=== $f ($sym)"
+              otool -tV -p "$sym" "$D/selected.bin" | awk 'NR>1 && /^_/ {exit} {print}' | head -400 > "$D/dis-$f.txt"
+              echo "instructions: $(wc -l < "$D/dis-$f.txt"), copy loops: $(grep -c 'mov.*x3, #0xddb' "$D/dis-$f.txt")"
+            done
+          fi
       - uses: actions/upload-artifact@v7
         if: always()
         with:
