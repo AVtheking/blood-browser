@@ -40,7 +40,7 @@ pub fn call_webaudio(mut rt: js.Runtime, id: u32, base: u32, argc: u32) -> bool 
             // OfflineAudioContext.destination
             15 => {
                 let this = web.bind.this_slot(mut rt, a, web.CLS_OFFLINE_AUDIO_CONTEXT, web.CLS_OFFLINE_AUDIO_CONTEXT)?
-                let r = web.OfflineAudioContext_destination(rt, this)
+                let r = web.OfflineAudioContext_destination(mut rt, this)
                 rt.ret = web.wrap_audio_destination_node(mut rt, r)
             }
             // OfflineAudioContext.length
@@ -109,7 +109,7 @@ priv fn webaudio_11(mut rt: js.Runtime, a: js.Args) fails { js.Throw } {
     let this = web.bind.this_slot(mut rt, a, web.CLS_AUDIO_BUFFER_SOURCE_NODE, web.CLS_AUDIO_BUFFER_SOURCE_NODE)?
     let v = web.bind.arg(rt, a, 0)
     let x: web.Handle = web.bind.to_slot_or_null(mut rt, v, web.CLS_AUDIO_BUFFER, web.CLS_AUDIO_BUFFER)?
-    web.AudioBufferSourceNode_set_buffer(mut rt, this, x)
+    web.AudioBufferSourceNode_set_buffer(mut rt, this, x)?
     rt.ret = js.UNDEFINED
 }
 
