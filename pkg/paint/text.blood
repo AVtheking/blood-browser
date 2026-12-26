@@ -518,13 +518,20 @@ priv fn paint_words(mut p:Painter,mut db:fonts.FontDb,v:View,f:u32,l:u32,block:u
                 draw_run(mut p,mut db,run,x,y,color)
             }
         }
-    } else if stands && fr.text_from <= fr.text_to && fr.text_to <= v.tree.text.len() {
-        draw_standing(mut p,mut db,run,v.tree.text.view_of()[fr.text_from..fr.text_to],ts.orientation is .Upright,x,y,fr.h / 2.0,color)
-    } else { draw_run(mut p, mut db, run, x, y, color) }
-    if ts.stroke_width > 0.0 {
+    } else if ts.stroke_first && ts.stroke_width > 0.0 {
         let q = raster.Path.new()
         run_path(mut db,run,x,y,mut q)
         p.c.stroke(q,raster.Stroke { width:ts.stroke_width },.Solid(ts.stroke ?? ts.color),.SrcOver)
+        draw_run(mut p, mut db, run, x, y, color)
+    } else {
+        if stands && fr.text_from <= fr.text_to && fr.text_to <= v.tree.text.len() {
+            draw_standing(mut p,mut db,run,v.tree.text.view_of()[fr.text_from..fr.text_to],ts.orientation is .Upright,x,y,fr.h / 2.0,color)
+        } else { draw_run(mut p, mut db, run, x, y, color) }
+        if ts.stroke_width > 0.0 {
+            let q = raster.Path.new()
+            run_path(mut db,run,x,y,mut q)
+            p.c.stroke(q,raster.Stroke { width:ts.stroke_width },.Solid(ts.stroke ?? ts.color),.SrcOver)
+        }
     }
     if !ts.emphasis.is_empty() { paint_emphasis(mut p,mut db,v,ts,fr,run,x,top,stands,if p.text_mask { base.BLACK } else { ts.emphasis_color ?? ts.color }) }
     if span.1 > span.0 && fg != color {
