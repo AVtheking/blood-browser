@@ -3,6 +3,7 @@ set -euo pipefail
 root=$(cd "$(dirname "$0")/../../.." && pwd); script="$root/packaging/ci/provision-compiler-memory.sh"
 run_case() {
   local name=$1 expected=$2 scenario=$3 mem=$4 swap=$5 after=$6 after_swap=$7 disk=$8 tmp bin out status
+  local args=("${@:9}")
   tmp=$(mktemp -d); bin="$tmp/bin"; mkdir "$bin" "$tmp/temp"
   printf 'MemTotal: %s kB\nSwapTotal: %s kB\n' "$mem" "$swap" >"$tmp/meminfo"
   printf 'MemTotal: %s kB\nSwapTotal: %s kB\n' "$after" "$after_swap" >"$tmp/after"
@@ -13,7 +14,9 @@ case "$1" in
   mktemp) echo "$RUNNER_TEMP/blood-swap.mock";;
   fallocate) [[ "$SCENARIO" != fallocate_fail* && "$SCENARIO" != dd_fail ]];;
   dd) [[ "$SCENARIO" != dd_fail ]];;
-  chmod|mkswap|rm) exit 0;;
+  chmod|mkswap) exit 0;;
+  rm) [[ "$SCENARIO" != cleanup_fail ]];;
+  docker) [[ "$SCENARIO" != cleanup_fail ]];;
   swapon) n=$(grep -c '^swapon ' "$LOG"); if [[ "$SCENARIO" == swapon_fail || ( "$SCENARIO" == swapon_once_fail && $n -eq 1 ) ]]; then exit 1; fi; cp "$AFTER_MEMINFO" "$MEMINFO";;
   *) exit 1;;
 esac
@@ -38,7 +41,7 @@ exec /usr/bin/awk "${@/\/proc\/meminfo/$MEMINFO}"
 SH
   chmod +x "$bin"/*
   out="$tmp/out"; set +e
-  PATH="$bin:$PATH" RUNNER_TEMP="$tmp/temp" LOG="$tmp/log" SCENARIO="$scenario" MEMINFO="$tmp/meminfo" AFTER_MEMINFO="$tmp/after" DF_KB="$disk" "$script" >"$out" 2>&1
+  PATH="$bin:$PATH" RUNNER_TEMP="$tmp/temp" LOG="$tmp/log" SCENARIO="$scenario" MEMINFO="$tmp/meminfo" AFTER_MEMINFO="$tmp/after" DF_KB="$disk" "$script" "${args[@]}" >"$out" 2>&1
   status=$?; set -e; [[ $status == "$expected" ]] || { cat "$out"; exit 1; }
   case $name in
     exact_20) [[ ! -e $tmp/log ]];;
@@ -52,7 +55,18 @@ SH
       ;;
     both_swapon_fail) [[ $(grep -c '^swapon ' "$tmp/log") == 2 ]];;
     dd_failure) [[ $(grep -c '^swapon ' "$tmp/log" || true) == 0 ]];;
+    free_disk_enough) [[ ! -e $tmp/log ]];;
+    free_disk_needed|free_disk_cleanup_fails)
+      [[ $(sed -n 1p "$tmp/log") == 'rm -rf /usr/share/dotnet '* ]]
+      [[ $(sed -n 2p "$tmp/log") == 'docker image prune -af' ]]
+      [[ $(sed -n 3p "$tmp/log") == 'mktemp '* ]]
+      grep -q '^swapon ' "$tmp/log"
+      ;;
+    free_disk_no_disk) grep -q '^rm -rf ' "$tmp/log"; [[ $(grep -c '^mktemp ' "$tmp/log" || true) == 0 ]];;
+    bad_argument) [[ ! -e $tmp/log ]]; grep -q '^usage: ' "$out";;
   esac
+  # Without --free-disk the helper never deletes anything.
+  if [[ ${args[*]-} != --free-disk && -e $tmp/log ]]; then [[ $(grep -Ec '^(rm|docker) ' "$tmp/log" || true) == 0 ]]; fi
   echo "ok: $name"; rm -rf "$tmp"
 }
 run_case exact_20 0 success 16777216 4194304 16777216 4194304 31457280
@@ -64,3 +78,8 @@ run_case swapon_then_dd 0 swapon_once_fail 16777216 0 16777216 4194304 31457280
 run_case both_swapon_fail 1 swapon_fail 16777216 0 16777216 0 31457280
 run_case dd_failure 1 dd_fail 16777216 0 16777216 0 31457280
 run_case insufficient_after 1 success 16777216 0 16777216 2097152 31457280
+run_case free_disk_enough 0 success 16777216 4194304 16777216 4194304 31457280 --free-disk
+run_case free_disk_needed 0 success 16777216 0 16777216 4194304 31457280 --free-disk
+run_case free_disk_cleanup_fails 0 cleanup_fail 16777216 0 16777216 4194304 31457280 --free-disk
+run_case free_disk_no_disk 1 success 16777216 0 16777216 0 1048576 --free-disk
+run_case bad_argument 2 success 16777216 0 16777216 4194304 31457280 --free-space

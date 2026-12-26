@@ -66,15 +66,7 @@ jobs:
         run: |
           if [[ "$RUNNER_OS" != Linux ]]; then sysctl hw.memsize vm.swapusage; exit 0; fi
           # The helper exits without cleanup when memory plus swap is already sufficient.
-          if (( $(awk '/^(MemTotal|SwapTotal):/ { n += $2 } END { print n + 0 }' /proc/meminfo) < 20*1024*1024 )); then
-            df -h / /mnt 2>/dev/null || true
-            # Best-effort cleanup only; provisioning itself remains strict.
-            sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /usr/local/.ghcup /opt/hostedtoolcache/CodeQL \
-              /usr/share/swift /usr/local/share/powershell /usr/local/share/chromium /opt/microsoft /opt/google \
-              /usr/lib/jvm /usr/local/julia* /opt/az /usr/local/aws-cli 2>/dev/null || true
-            sudo docker image prune -af >/dev/null 2>&1 || true
-          fi
-          packaging/ci/provision-compiler-memory.sh
+          packaging/ci/provision-compiler-memory.sh --free-disk
       - name: Tools
         shell: bash
         run: |
@@ -175,15 +167,8 @@ jobs:
         run: |
           sudo apt-get update -qq
           sudo apt-get install -y -qq clang lld gcc-mingw-w64-x86-64
-          # Blood peaks above the memory available on some runners. Leave existing swap intact.
-          if (( $(awk '/^(MemTotal|SwapTotal):/ { n += $2 } END { print n }' /proc/meminfo) < 20*1024*1024 )); then
-            swap="$RUNNER_TEMP/windows-build.swap"
-            sudo fallocate -l 12G "$swap"
-            sudo chmod 600 "$swap"
-            sudo mkswap "$swap"
-            sudo swapon "$swap"
-          fi
-          free -h
+          # Blood peaks above the memory available on some runners.
+          packaging/ci/provision-compiler-memory.sh
           # Use the same pinned Blood installer as install.sh without building a Linux browser.
           version=$(sed -n 's/.*toolchain: "\([^"]*\)".*/\1/p' workspace.blood)
           installer="$RUNNER_TEMP/blood-install.sh"

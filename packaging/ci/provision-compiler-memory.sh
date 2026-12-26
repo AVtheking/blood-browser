@@ -1,10 +1,26 @@
 #!/usr/bin/env bash
 # Provision enough Linux memory for a compiler build.
+# --free-disk first deletes large preinstalled runner software, only when swap is needed. Use it on disposable CI runners only.
 set -euo pipefail
+free_disk=
+case "$*" in
+  '') ;;
+  --free-disk) free_disk=1;;
+  *) echo "usage: $0 [--free-disk]" >&2; exit 2;;
+esac
 minimum_kb=$((20 * 1024 * 1024))
 memory_kb() { awk '/^(MemTotal|SwapTotal):/ { n += $2 } END { print n + 0 }' /proc/meminfo; }
 
 if (( $(memory_kb) >= minimum_kb )); then free -h; exit 0; fi
+
+if [[ -n $free_disk ]]; then
+  df -h / /mnt 2>/dev/null || true
+  # Best-effort cleanup only; provisioning itself remains strict.
+  sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /usr/local/.ghcup /opt/hostedtoolcache/CodeQL \
+    /usr/share/swift /usr/local/share/powershell /usr/local/share/chromium /opt/microsoft /opt/google \
+    /usr/lib/jvm /usr/local/julia* /opt/az /usr/local/aws-cli 2>/dev/null || true
+  sudo docker image prune -af >/dev/null 2>&1 || true
+fi
 
 best= free_kb=0
 for dir in / /mnt; do
