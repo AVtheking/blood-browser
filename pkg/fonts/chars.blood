@@ -6,9 +6,9 @@ namespace fonts
 /// category, 31 default ignorable.
 priv const UNKNOWN_CHAR: u32 = 0x4000
 
-/// The tables below are searched through one view each. Naming a `const` array in the loop
-/// costs nothing with LLVM, but the native dev backends (`blood test` on macOS) copy the whole
-/// array to the stack at every mention: 28 KB for each step of the search.
+/// The searches below name their table once, as a view. With LLVM naming a `const` array costs
+/// nothing, but the native dev backends (`blood test` on macOS) copy the whole array to the stack
+/// each time it is named: in the loop that was 28 KB for every step of the search.
 priv fn char_props(c: u32) -> u32 {
     let t: [u32] = CHAR_RUNS
     let lo: u64 = 0
