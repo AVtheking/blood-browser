@@ -147,6 +147,10 @@ t('navigation timing is present over CDP after initial, repeat URL, and redirect
   ok(slow.responseStart > slow.fetchStart, JSON.stringify(slow));
   ok(slow.duration >= slow.responseStart, JSON.stringify(slow));
   eq(slow.responseStatus, 200);
+  await p.send('Page.navigate', { url: base + '/slow?ms=180' });
+  const frame = JSON.parse((await p.send('Runtime.evaluate', { expression: `new Promise(resolve => requestAnimationFrame(timestamp => resolve(JSON.stringify({timestamp,now:performance.now()}))))` , awaitPromise: true })).result.value);
+  ok(frame.timestamp >= frame.now - 25, JSON.stringify(frame));
+  ok(frame.timestamp <= frame.now + 25, JSON.stringify(frame));
 });
 t('subframe navigation timing records its response before its head is dispatched', async ({ cdp, base, eq, ok }) => {
   const p = await cdp.page();

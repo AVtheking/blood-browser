@@ -361,7 +361,11 @@ priv fn next_task(mut p: Page, until: u64) -> u64 {
         a.rank = 0
         p.host.scheduler.alarms.push(move a)
     }
-    let stamp_ms = (stamp - p.host.scheduler.epoch).to_f64() / 1_000_000.0
+    // Frame deadlines stay on the scheduler grid, but callbacks expose the
+    // current document's performance clock. A control navigation may begin
+    // before the replacement document is installed, making that epoch older
+    // than the scheduler epoch.
+    let stamp_ms = stamp.saturating_sub(performance_epoch(p.host)).to_f64() / 1_000_000.0
     if kind is .Animation {
         let handles = frame_handles(mut p.host, a_doc, stamp, handle)
         let saved_doc = p.host.scheduler.frame_doc
