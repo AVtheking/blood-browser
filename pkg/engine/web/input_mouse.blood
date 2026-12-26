@@ -118,16 +118,13 @@ priv fn input_down(mut rt: js.Runtime, node: base.NodeId, count: i32) -> (bool, 
     let compat = mouse_notify(mut rt, node, "pointerdown", 0, base.NO_NODE)
     let go = compat && mouse_notify(mut rt, node, "mousedown", count, base.NO_NODE)
     let preserve_selection = if go {
-        let selection = if text_control(rt.host.doc, node) {
-            let i = field_ix(mut rt.host, node)
-            rt.host.html_api.data[i].selection_moves
-        } else { 0 }
+        let field = if is_field(rt.host.doc, node) { field_ix(mut rt.host, node) } else { 0 }
+        let selection = if is_field(rt.host.doc, node) { rt.host.html_api.data[field].selection_moves } else { 0 }
         focus_mouse(mut rt, node)
         // Focusing runs user focus handlers synchronously.  A handler may set a
         // text-control selection (for example with select()); the first click
         // must not immediately replace that deliberate selection with a caret.
-        let field = if text_control(rt.host.doc, node) { field_ix(mut rt.host, node) } else { 0 }
-        let unchanged = !text_control(rt.host.doc, node) || rt.host.html_api.data[field].selection_moves == selection
+        let unchanged = !is_field(rt.host.doc, node) || rt.host.html_api.data[field].selection_moves == selection
         if input_focused(rt.host) == node && unchanged {
             mouse_caret(mut rt, node, count)
         }

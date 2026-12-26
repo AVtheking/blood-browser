@@ -336,3 +336,22 @@ t('click preserves a focus handler text selection', async ({ page, eq }) => {
   await page.keyboard.type('7');
   eq(await page.inputValue('#i'), '7');
 });
+t('focus selection is a drag anchor and explicit identical ranges count', async ({ page, eq }) => {
+  await page.setContent('<input id=i value=abcdef onfocus="this.setSelectionRange(0, 2)">');
+  const box = await page.locator('#i').boundingBox();
+  await page.mouse.move(box.x + 5, box.y + box.height / 2);
+  await page.mouse.down();
+  await page.mouse.move(box.x + box.width - 5, box.y + box.height / 2);
+  await page.mouse.up();
+  eq(await page.evaluate(() => [i.selectionStart, i.selectionEnd]), [0, 6]);
+  await page.setContent('<button id=b>blur</button><input id=i value=12 onfocus="this.select()">');
+  await page.click('#i'); await page.click('#b'); await page.click('#i');
+  eq(await page.evaluate(() => [i.selectionStart, i.selectionEnd]), [0, 2]);
+});
+t('focus select preserves email and number input actions', async ({ page, eq }) => {
+  await page.setContent('<input id=e type=email value=a@b.c onfocus="this.select()"><input id=n type=number value=12 onfocus="this.select()">');
+  await page.click('#e'); await page.keyboard.type('z');
+  eq(await page.inputValue('#e'), 'z');
+  await page.click('#n'); await page.keyboard.type('7');
+  eq(await page.inputValue('#n'), '7');
+});
