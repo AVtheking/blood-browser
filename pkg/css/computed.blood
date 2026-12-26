@@ -291,8 +291,8 @@ pub struct TextStyle {
     pub fill: Option<base.Color>
     /// `-webkit-text-stroke`: its paint order may put the fill over the outline.
     pub stroke_width: f32 = 0.0
-    /// CSS `paint-order`: 1 puts the text stroke before its fill.
-    pub stroke_first: bool = false
+    /// CSS `paint-order`: the position of text stroke relative to fill.
+    pub stroke_order: u8 = 1
     pub stroke: Option<base.Color> = .None
     /// Opening and closing marks in pairs. Empty means the language's own.
     pub quotes: Vec<str> = []
