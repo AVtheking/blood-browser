@@ -288,8 +288,8 @@ pub fn media_request(mut h: Host, n: base.NodeId) {
     h.html_api.media[i].duration = std.f64.NAN
     let src = attr_or_empty(h.doc, n, base.atom.SRC)
     if src.is_empty() { let child = h.doc.find(n, base.atom.SOURCE); if child.is_some() { src = attr_or_empty(h.doc, child, base.atom.SRC) } else { return } }
-    if src.is_empty() { if h.o.scripts { h.html_api.media_events.push((n, "error")) }; return }
-    let .Some(url) = h.resolve(src) else { if h.o.scripts { h.html_api.media_events.push((n, "error")) }; return }
+    if src.is_empty() { if h.o.scripts { h.view.scripts.media_events.push((n, "error")) }; return }
+    let .Some(url) = h.resolve(src) else { if h.o.scripts { h.view.scripts.media_events.push((n, "error")) }; return }
     h.html_api.media[i].url = url.clone()
     let _ = h.request(net.Request { url, dest: .Media, mode: if h.doc.has_attr(n, base.atom.CROSSORIGIN) { .Cors } else { .NoCors }, credentials: if attr_or_empty(h.doc,n,base.atom.CROSSORIGIN) == "use-credentials" { .Include } else { .SameOrigin }, referrer: h.doc.url.clone() }, .Media(i))
 }
@@ -299,6 +299,6 @@ pub fn media_arrived(mut h: Host, i: u32, bytes: Option<Vec<u8>>) {
     let n = h.html_api.media_nodes[i].clone()
     if bytes is .Some(data) && pcm_wav_metadata(data) is .Some(info) {
         h.html_api.media[i].duration = info.duration
-        if h.o.scripts { h.html_api.media_events.push((n, "durationchange")); h.html_api.media_events.push((n, "loadedmetadata")) }
-    } else if h.o.scripts { h.html_api.media_events.push((n, "error")) }
+        if h.o.scripts { h.view.scripts.media_events.push((n, "durationchange")); h.view.scripts.media_events.push((n, "loadedmetadata")) }
+    } else if h.o.scripts { h.view.scripts.media_events.push((n, "error")) }
 }
