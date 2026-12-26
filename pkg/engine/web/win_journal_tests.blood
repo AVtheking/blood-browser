@@ -68,13 +68,13 @@ test "history: a sandboxed frame can't take the page through its history" {
 }
 
 test "history: cross-document traversal restores ordinary controls but not sensitive form state" {
-    let p = input_page("<form autocomplete=off><input id=off></form><input id=i><textarea id=t></textarea><input type=checkbox id=c><input id=password type=password><input id=hidden type=hidden value=secret><input id=file type=file>")?
+    let p = input_page("<form autocomplete=off><input id=off></form><input id=i><textarea id=t></textarea><input type=checkbox id=c><input id=password type=password><input id=hidden type=hidden value=secret><input id=file type=file><input id=otp autocomplete=one-time-code><input id=cc autocomplete=cc-number>")?
     defer p.close()
     p.wait(.Load, 1000)?
     p.type_text("#i", "kept")?
     p.type_text("#t", "kept")?
     p.set_checked("#c", true)?
-    let _ = p.evaluate("off.value='private';password.value='secret'; hidden.value='changed'; history.pushState(null, '', '/two'); history.back(); 1")?
+    let _ = p.evaluate("off.value='private';password.value='secret'; hidden.value='changed';otp.value='code';cc.value='card'; history.pushState(null, '', '/two'); history.back(); 1")?
     p.wait(.Delay(20), 1000)?
-    assert p.evaluate("[i.value,t.value,c.checked,off.value,password.value,hidden.value,file.value].join('/')")? == "\"kept/kept/true/private/secret/changed/\""
+    assert p.evaluate("[i.value,t.value,c.checked,off.value,password.value,hidden.value,file.value,otp.value,cc.value].join('/')")? == "\"kept/kept/true/private/secret/changed/\""
 }

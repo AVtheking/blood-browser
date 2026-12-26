@@ -75,6 +75,7 @@ priv fn history_set_value(mut h: Host, n: base.NodeId, value: str) {
 priv const MAX_FORM_STATE: u32 = 256
 priv const MAX_FORM_VALUE: u64 = 65_536
 priv const MAX_FORM_BYTES: u64 = 1_048_576
+priv const MAX_FORM_IDENT: u64 = 4096
 
 priv fn form_autocomplete_off(d: dom.Document, n: base.NodeId) -> bool {
     if lower(ha(d, n, "autocomplete").trim_view()) == "off" { return true }
@@ -85,6 +86,8 @@ priv fn form_autocomplete_off(d: dom.Document, n: base.NodeId) -> bool {
 /// Password, files, hidden controls, and autocomplete-off controls never enter session history.
 priv fn form_restorable(d: dom.Document, n: base.NodeId) -> bool {
     if form_autocomplete_off(d, n) { return false }
+    let autocomplete = HTMLInputElement_autocomplete(d, n)
+    if autocomplete is "current-password" | "new-password" | "one-time-code" | "cc-number" | "cc-csc" { return false }
     let tag = html_tag(d, n)
     if tag == "textarea" { return true }
     if tag != "input" { return false }
@@ -102,6 +105,7 @@ priv fn form_identity(d: dom.Document, n: base.NodeId, ordinal: u32) -> str {
 }
 
 priv fn save_form_state(mut h: Host) {
+    if h.view.opaque_origin || !(h.doc.url.starts_with("https://") || h.doc.url.starts_with("http://")) { return }
     let context = context_of(h, h.at)
     let j = take_journal(mut h, h.at)
     if j.entry(context, j.at) is .Some(e) && e.url == h.doc.url {
@@ -115,11 +119,12 @@ priv fn save_form_state(mut h: Host) {
             if form_restorable(h.doc, at) {
                 let tag = html_tag(h.doc, at)
                 let value = if tag == "textarea" { history_textarea_value(h, at) } else { history_input_value(h, at) }
-                if value.len() <= MAX_FORM_VALUE && bytes.saturating_add(value.len()) <= MAX_FORM_BYTES {
-                    let value_bytes = value.len()
+                let ident = form_identity(h.doc, at, ordinal)
+                if ident.len() <= MAX_FORM_IDENT && value.len() <= MAX_FORM_VALUE && bytes.saturating_add(ident.len()).saturating_add(value.len()) <= MAX_FORM_BYTES {
+                    let state_bytes = ident.len().saturating_add(value.len())
                     now.form.push(FormState { tag: base.own(tag), kind: if tag == "input" { input_type(h.doc, at) } else { "" },
-                        ident: form_identity(h.doc, at, ordinal), ordinal, value, checked: tag == "input" && HTMLInputElement_checked(h.doc, at) })
-                    bytes += value_bytes
+                        ident, ordinal, value, checked: tag == "input" && HTMLInputElement_checked(h.doc, at) })
+                    bytes += state_bytes
                     if now.form.len() >= MAX_FORM_STATE { break }
                 }
                 ordinal += 1
@@ -133,6 +138,7 @@ priv fn save_form_state(mut h: Host) {
 
 /// Saved controls and document controls are both in document order, so this is O(n), not O(n²).
 priv fn restore_form_state(mut h: Host, form: [FormState]) {
+    if h.view.opaque_origin || !(h.doc.url.starts_with("https://") || h.doc.url.starts_with("http://")) { return }
     let root = h.doc.root
     let ordinal: u32 = 0
     let saved: u64 = 0
