@@ -77,8 +77,8 @@ pub fn OfflineAudioContext_start_rendering(mut rt: js.Runtime, this: Handle) -> 
         let channels = std.num.min(input.channels, c.channels)
         for channel in 0..channels {
             for frame in 0..frames {
-                let from = (channel * input.length + offset + frame)
-                let to = (channel * c.length + start + frame)
+                let from = offset + frame
+                let to = start + frame
                 let input_view = rt.rooted(input.views[channel]); let output_view = rt.rooted(rt.host.slots.audio_buffer.at[out.ix].views[channel]); let x = rt.to_number(rt.get(input_view, rt.key("$from"))?)?; let y = rt.to_number(rt.get(output_view, rt.key("$to"))?)?; rt.set(output_view, rt.key("$to"), js.Value.num(x + y))?
             }
         }

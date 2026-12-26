@@ -526,8 +526,10 @@ pub fn Runtime.detach_array_buffer(mut rt: Runtime, buffer: Value) fails { Throw
 
 /// A fixed Float32Array for native Web APIs. The result is an ordinary JS view
 /// whose backing store is GC-owned and therefore stays writable from script.
+priv const FLOAT32_KIND: u32 = 10
+
 pub fn Runtime.new_float32_array(mut rt: Runtime, length: u32) -> Value fails { Throw } {
     let bytes = length.to_u64() * 4
     let buffer = new_buffer(mut rt, rt.proto(P_ARRAY_BUFFER), bytes, UNDEFINED, false)?
-    new_view(mut rt, rt.proto(P_INT8_ARRAY + 10), buffer, 0, Value.uint(bytes), 10, false)?
+    new_view(mut rt, rt.proto(P_INT8_ARRAY + 10), buffer, 0, Value.uint(bytes), FLOAT32_KIND, false)?
 }
