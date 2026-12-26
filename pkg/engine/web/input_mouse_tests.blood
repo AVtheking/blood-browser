@@ -29,6 +29,27 @@ test "input: Chrome pointer order, focus, double click, trusted payloads" {
     assert p.evaluate("info")? == "\"60:30:1:0:1:mouse:true:true 60:30:2:0:1:mouse:true:true \""
 }
 
+test "input: mouse focus visibility follows the clicked control" {
+    let p = input_page("<button id=x>plain</button>")?
+    defer p.close()
+    for (markup, visible) in [("<button id=x>plain</button>", false), ("<input id=x type=checkbox>", false), ("<input id=x type=text>", true), ("<textarea id=x></textarea>", true), ("<div id=x contenteditable>editable</div>", true)] {
+        let _ = p.set_content("<style>#x{position:absolute;left:10px;top:10px;width:100px;height:40px;margin:0;padding:0;border:0}</style>$markup", "https://events.test/")
+        p.click_at(60.0, 30.0)?
+        assert p.evaluate("let e=document.querySelector('#x');e.matches(':focus')")? == "true"
+        assert p.evaluate("document.querySelector('#x').matches(':focus-visible')")? == if visible { "true" } else { "false" }
+    }
+    let _ = p.set_content("<style>#x{position:absolute;left:10px;top:10px;width:100px;height:40px}</style><button id=x onclick='this.blur();this.focus()'>refocus</button>", "https://events.test/")
+    p.click_at(60.0, 30.0)?
+    assert p.evaluate("document.querySelector('#x').matches(':focus-visible')")? == "false"
+}
+test "input: keyboard focus and focusVisible override keep their indicators" {
+    let p = input_page("<button id=x>keyboard</button><button id=y>override</button>")?
+    defer p.close()
+    p.press("Tab")?
+    assert p.evaluate("document.querySelector('#x').matches(':focus-visible')")? == "true"
+    let _ = p.evaluate("document.querySelector('#y').focus({focusVisible:true})")?
+    assert p.evaluate("document.querySelector('#y').matches(':focus-visible')")? == "true"
+}
 test "input: preactivation runs before capture, canceled clicks roll back" {
     let p = input_page("<input type=checkbox id=x>")?
     defer p.close()
