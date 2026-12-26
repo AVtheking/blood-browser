@@ -344,6 +344,13 @@ t('focus selection is a drag anchor and explicit identical ranges count', async 
   await page.mouse.move(box.x + box.width - 5, box.y + box.height / 2);
   await page.mouse.up();
   eq(await page.evaluate(() => [i.selectionStart, i.selectionEnd]), [0, 6]);
+  await page.setContent('<input id=i value=abcdef onfocus="this.setSelectionRange(2, 5)">');
+  const left = await page.locator('#i').boundingBox();
+  await page.mouse.move(left.x + left.width * 0.58, left.y + left.height / 2);
+  await page.mouse.down();
+  await page.mouse.move(left.x + left.width * 0.08, left.y + left.height / 2);
+  await page.mouse.up();
+  eq(await page.evaluate(() => [i.selectionStart, i.selectionEnd]), [1, 5]);
   await page.setContent('<button id=b>blur</button><input id=i value=12 onfocus="this.select()">');
   await page.click('#i'); await page.click('#b'); await page.click('#i');
   eq(await page.evaluate(() => [i.selectionStart, i.selectionEnd]), [0, 2]);
