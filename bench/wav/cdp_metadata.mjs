@@ -65,37 +65,35 @@ const cases = {
   missing: `await new Promise((resolve,reject)=>{let a=new Audio('/missing.wav'),t=setTimeout(()=>reject(Error('timeout')),4000);a.onerror=()=>{clearTimeout(t);resolve()};a.onloadedmetadata=()=>reject(Error('metadata'));a.load()})`,
 };
 
-async function launch(name, port) {
-  let p = spawn(
-    name === "blood" ? blood : chrome,
-    name === "blood"
-      ? ["serve", "--cdp", "--port", String(port)]
-      : [
-          "--headless",
-          "--no-sandbox",
-          `--remote-debugging-port=${port}`,
-          "about:blank",
-        ],
-    { detached: true, stdio: "ignore" },
-  );
-  for (let i = 0; i < 100; i++) {
-    try {
-      return {
-        p,
-        ws: (
-          await (await fetch(`http://127.0.0.1:${port}/json/version`)).json()
-        ).webSocketDebuggerUrl,
-      };
-    } catch {
-      await sleep(50);
-    }
-  }
-  throw Error("ready");
+async function launch() {
+  const p = spawn(blood, ["serve", "--cdp", "--port", "0"], {
+    detached: true,
+    stdio: ["ignore", "ignore", "pipe"],
+  });
+  return await new Promise((resolve, reject) => {
+    const timer = setTimeout(() => fail(Error("CDP startup timeout")), 7000);
+    const fail = (error) => {
+      clearTimeout(timer);
+      try {
+        process.kill(-p.pid, "SIGKILL");
+      } catch {}
+      reject(error);
+    };
+    p.once("error", fail);
+    p.once("exit", (code) => fail(Error(`CDP exited ${code}`)));
+    p.stderr.on("data", (chunk) => {
+      const match = String(chunk).match(/DevTools listening on (ws:\/\/\S+)/);
+      if (match) {
+        clearTimeout(timer);
+        resolve({ p, ws: match[1] });
+      }
+    });
+  });
 }
-async function run(engine, n, code) {
+async function run(code) {
   let e, ws;
   try {
-    e = await launch(engine, 16000 + n * 3 + (engine === "blood" ? 0 : 1));
+    e = await launch();
     ws = new WebSocket(e.ws);
     await new Promise((r) => (ws.onopen = r));
     let id = 0,
@@ -169,7 +167,7 @@ let rows = [];
 for (let pass = 0; pass < 2; pass++)
   for (let [n, code] of Object.entries(cases))
     for (let engine of ["blood"]) {
-      let r = await run(engine, rows.length, code);
+      let r = await run(code);
       rows.push({ pass, case: n, engine, ...r });
       console.log(pass, engine, n, r.ok, r.error || "");
     }
@@ -178,3 +176,4 @@ fs.writeFileSync(out, rows.map(JSON.stringify).join("\n") + "\n", {
   flag: "wx",
 });
 server.close();
+if (rows.some((r) => !r.ok)) process.exitCode = 1;
