@@ -159,3 +159,15 @@ test "DOM: markup of a customized built-in names it, so that polyfills stay away
         """, "t.js")?
     assert rt.to_utf8(v) == "<li is=\"x-li\"></li>|false|<li is=\"x-li\"></li><li></li>|<li is=\"other\"></li>|<li is=\"x-li\"></li>|false"
 }
+
+test "live lists of elements keep what they found when only text changes" {
+    let rt = js.Runtime.new()?
+    defer rt.close()
+    html_fixture(mut rt, "<ul id=u><li>a</li><li>b</li><li>c</li></ul>")
+    let _ = rt.eval_script("var kids = u.children, tags = u.getElementsByTagName('li'), nodes = u.childNodes; var all = () => [kids.length, tags.length, nodes.length].join(); all()", "test.js")?
+    let before = rt.host.doc.elements
+    check_html(mut rt, "for (let i = 0; i < kids.length; i++) kids[i].textContent = 'x' + i; u.append('tail'); u.firstChild.append('y'); u.firstChild.firstChild.remove(); u.textContent === 'yx1x2tail' && all() === '3,3,4'")?
+    assert rt.host.doc.elements == before
+    // Every way an element comes or goes.
+    check_html(mut rt, "u.append(document.createElement('li')); let a = all(); u.firstChild.remove(); let b = all(); let f = document.createDocumentFragment(); f.append('t', document.createElement('li'), document.createElement('p')); u.prepend(f); let c = all(); u.insertBefore(kids[2], kids[0]); let d = kids[0].localName + all(); u.innerHTML = '<li>1</li>2'; let e = all(); u.replaceChildren(); [a, b, c, d, e, all()].join(' ') === '4,4,5 3,3,4 5,4,7 li5,4,7 1,1,2 0,0,0'")?
+}
