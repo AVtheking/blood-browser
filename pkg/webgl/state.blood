@@ -180,7 +180,7 @@ priv fn draw_with_tasks(mut g: Context, args: DrawArgs) -> Reply needs { std.tas
 }
 
 priv fn draw_using(mut g: Context, args: DrawArgs,
-    shade: (mut Target,State,Program,mut Machine,Triangle,Textures,mut i64) -> bool) -> Reply {
+    shade: (mut Target,State,Program,mut Machine,Triangle,Textures,mut i64) -> DrawStop) -> Reply {
     let indexed = args.indexed
     let instanced = args.instanced
     let u = args.u
@@ -216,8 +216,8 @@ priv fn draw_using(mut g: Context, args: DrawArgs,
     g.spent += ended-began
     // OUT_OF_MEMORY also reports genuine allocation and object-count limits.
     // Warn only when the wall-clock cap, not the instruction budget, ended a draw.
-    if err == 1285 && g.state.until == stop && ended >= stop { g.draw_cut_off = true }
-    if err != 0 { return error(mut g,err) }
+    if err == 1286 && g.state.until == stop { g.draw_cut_off = true }
+    if err != 0 { return error(mut g,if err == 1286 { 1285 } else { err }) }
     if output.on && !finish_feedback(mut g,output,count*instances) { return error(mut g,1282) }
     if g.counters.occlusion != 0 && g.target.samples != before {
         g.counters.queries[g.counters.occlusion].count = 1
