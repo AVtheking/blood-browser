@@ -30,29 +30,30 @@ jobs:
           time ./install.sh toolchain
       - name: Diag dir
         run: mkdir -p "$RUNNER_TEMP/diag"
-      - name: Table lookup experiment (macOS)
+      - name: sample the real case live (macOS)
         shell: bash
         run: |
           set +e +o pipefail
           export PATH="$HOME/.blood/bin:$PATH"
           D="$RUNNER_TEMP/diag"
-          ( for _ in $(seq 1 3000); do
-              f=$(find .blood -path '*k2-tests*' -name '*.bin' 2>/dev/null | head -1)
-              if [[ -n "$f" ]]; then sleep 0.5; cp "$f" "$D/selected.bin"; echo "copied $f"; break; fi
-              sleep 0.1
-            done ) &
-          poll=$!
-          /usr/bin/time -l blood test pkg/fonts -k "diag table" -k "diag tablz" --slowest 10 2>&1 | tail -30
-          wait $poll
-          ls -l "$D"
-          if [[ -f "$D/selected.bin" ]]; then
-            for f in char_props diag_v1 diag_search diag_v3; do
-              sym=$(nm "$D/selected.bin" | grep -E "fonts_fonts\.$f\\$" | grep -v entry | awk '{print $3}' | head -1)
-              echo "=== $f ($sym)"
-              otool -tV -p "$sym" "$D/selected.bin" | awk 'NR>1 && /^_/ {exit} {print}' | head -400 > "$D/dis-$f.txt"
-              echo "instructions: $(wc -l < "$D/dis-$f.txt"), copy loops: $(grep -c 'mov.*x3, #0xddb' "$D/dis-$f.txt")"
-            done
-          fi
+          blood test pkg/layout -k "layout.text beyond the limit is left out and the tree says so" --exact --slowest 3 --timeout='layout.text beyond the limit is left out and the tree says so=150' > "$D/real.txt" 2>&1 &
+          bt=$!
+          for _ in $(seq 1 600); do f=$(find .blood -path '*k2-tests*' -name '*.bin' 2>/dev/null | head -1); [[ -n "$f" ]] && break; sleep 0.2; done
+          sleep 3
+          pid=$(ps -axro pid=,command= | awk '$2 ~ /k2-tests/ {print $1; exit}')
+          echo "pid=$pid"
+          ps -o pid,rss,command -p "$pid" | cut -c1-200
+          exe=$(ps -o command= -p "$pid" | awk '{print $1}')
+          cp "$exe" "$D/selected.bin"
+          sample "$pid" 10 1 -mayDie -file "$D/sample-real.txt" >/dev/null 2>&1 || echo "sample failed: $?"
+          wait $bt
+          cat "$D/real.txt" | tail -8
+          echo "--- top of stack"
+          sed -n '/Sort by top of stack/,$p' "$D/sample-real.txt" | head -40 | sed -E 's/[(]in [0-9a-f]{64}[.]bin[)]//' | cut -c1-160
+          echo "--- the real case again at the default deadline"
+          blood test pkg/layout -k "layout.text beyond the limit is left out and the tree says so" --exact --slowest 3 2>&1 | tail -4
+          echo "--- scale probes"
+          blood test pkg/layout -k "diag scale" --slowest 10 2>&1 | tail -10
       - uses: actions/upload-artifact@v7
         if: always()
         with:
