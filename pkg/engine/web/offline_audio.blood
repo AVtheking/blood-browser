@@ -4,36 +4,75 @@ namespace web
 const AUDIO_MAX_SAMPLES: u64 = 16 * 1024 * 1024
 const AUDIO_MAX_CHANNELS: i32 = 32
 
-pub struct AudioBuffer { pub channels: u32 = 0, pub length: u32 = 0, pub sample_rate: f32 = 0.0, pub views: Vec<js.Root> = [] }
-pub fn AudioBuffer.trace(b: AudioBuffer, mut m: Trace) { let _ = b; let _ = m }
-pub struct OfflineAudioContext { pub channels: u32 = 0, pub length: u32 = 0, pub sample_rate: f32 = 0.0, pub destination: Handle = NO_HANDLE, pub sources: Vec<Handle> = [], pub rendered: bool = false }
-pub struct AudioDestinationNode { pub context: Handle = NO_HANDLE }
-pub struct AudioBufferSourceNode { pub context: Handle = NO_HANDLE, pub buffer: Handle = NO_HANDLE, pub connected: bool = false, pub started: bool = false, pub when: f64 = 0.0, pub offset: f64 = 0.0, pub duration: Option<f64> = .None }
+pub struct AudioBuffer {
+    pub channels: u32 = 0
+    pub length: u32 = 0
+    pub sample_rate: f32 = 0.0
+    pub views: Vec<js.Value> = []
+}
+pub struct OfflineAudioContext {
+    pub channels: u32 = 0
+    pub length: u32 = 0
+    pub sample_rate: f32 = 0.0
+    pub destination: Handle = NO_HANDLE
+    pub node: js.Value = js.UNDEFINED
+    pub sources: Vec<(Handle, js.Value)> = []
+    pub rendered: bool = false
+}
+pub struct AudioDestinationNode { pub owner: js.Value = js.UNDEFINED }
+pub struct AudioBufferSourceNode {
+    pub context: Handle = NO_HANDLE
+    pub owner: js.Value = js.UNDEFINED
+    pub buffer: Handle = NO_HANDLE
+    pub data: js.Value = js.NULL
+    pub connected: bool = false
+    pub started: bool = false
+    pub when: f64 = 0.0
+    pub offset: f64 = 0.0
+    pub duration: Option<f64> = .None
+}
 
-priv fn audio_size(mut rt: js.Runtime, channels: i32, length: i32) -> u64 fails { js.Throw } {
+// Keep the graph alive only while its wrappers are reachable. Arena
+// handles alone don't keep objects from being collected and reused.
+pub fn AudioBuffer.trace(b: AudioBuffer, mut m: Trace) { for v in b.views { m.value(v) } }
+pub fn AudioDestinationNode.trace(d: AudioDestinationNode, mut m: Trace) { m.value(d.owner) }
+pub fn AudioBufferSourceNode.trace(s: AudioBufferSourceNode, mut m: Trace) { m.value(s.owner); m.value(s.data) }
+pub fn OfflineAudioContext.trace(c: OfflineAudioContext, mut m: Trace) {
+    m.value(c.node)
+    for s in c.sources { m.value(s.1) }
+}
+
+priv fn audio_size(mut rt: js.Runtime, channels: i32, length: i32) fails { js.Throw } {
     if channels <= 0 || channels > AUDIO_MAX_CHANNELS || length <= 0 { fail dom_error(mut rt, "NotSupportedError", "Audio buffer dimensions must be positive") }
     let n = channels.to_u64().saturating_mul(length.to_u64())
     if n > AUDIO_MAX_SAMPLES { fail rt.range_error("Audio buffer is too large") }
-    n
 }
 priv fn audio_rate(mut rt: js.Runtime, rate: f32) fails { js.Throw } { if !rate.is_finite() || rate < 3000.0 || rate > 384000.0 { fail dom_error(mut rt, "NotSupportedError", "Invalid sample rate") } }
 pub fn OfflineAudioContext_new(mut rt: js.Runtime, channels: i32, length: i32, rate: f32) -> Handle fails { js.Throw } {
-    let _ = audio_size(mut rt, channels, length)?; audio_rate(mut rt, rate)?
-    let h = add_offline_audio_context(mut rt, OfflineAudioContext { channels: channels.to_u32(), length: length.to_u32(), sample_rate: rate })
-    let d = add_audio_destination_node(mut rt, AudioDestinationNode { context: h })
-    rt.host.slots.offline_audio_context.at[h.ix].destination = d
+    audio_size(mut rt, channels, length)?; audio_rate(mut rt, rate)?
+    add_offline_audio_context(mut rt, OfflineAudioContext { channels: channels.to_u32(), length: length.to_u32(), sample_rate: rate })
+}
+pub fn OfflineAudioContext_destination(mut rt: js.Runtime, this: Handle) -> Handle {
+    let d = rt.host.slots.offline_audio_context.at[this.ix].destination
+    if d.is_some() { return d }
+    let owner = wrap_offline_audio_context(mut rt, this)
+    let h = add_audio_destination_node(mut rt, AudioDestinationNode { owner })
+    let node = wrap_audio_destination_node(mut rt, h)
+    rt.host.slots.offline_audio_context.at[this.ix].destination = h
+    rt.host.slots.offline_audio_context.at[this.ix].node = node
     h
 }
-pub fn OfflineAudioContext_destination(rt: js.Runtime, this: Handle) -> Handle { rt.host.slots.offline_audio_context.at[this.ix].destination }
 pub fn OfflineAudioContext_length(rt: js.Runtime, this: Handle) -> i32 { rt.host.slots.offline_audio_context.at[this.ix].length.to_i32() }
 pub fn OfflineAudioContext_sample_rate(rt: js.Runtime, this: Handle) -> f64 { rt.host.slots.offline_audio_context.at[this.ix].sample_rate.to_f64() }
 pub fn OfflineAudioContext_create_buffer(mut rt: js.Runtime, this: Handle, channels: i32, length: i32, rate: f32) -> Handle fails { js.Throw } {
-    let n = audio_size(mut rt, channels, length)?; audio_rate(mut rt, rate)?
-    let views: Vec<js.Root> = []; for _ in 0..channels { views.push(rt.root(rt.new_float32_array(length.to_u32())?)) }; add_audio_buffer(mut rt, AudioBuffer { channels: channels.to_u32(), length: length.to_u32(), sample_rate: rate, views })
+    audio_size(mut rt, channels, length)?; audio_rate(mut rt, rate)?
+    let views: Vec<js.Value> = []
+    for _ in 0..channels { views.push(rt.new_float32_array(length.to_u32())?) }
+    add_audio_buffer(mut rt, AudioBuffer { channels: channels.to_u32(), length: length.to_u32(), sample_rate: rate, views: move views })
 }
 pub fn OfflineAudioContext_create_buffer_source(mut rt: js.Runtime, this: Handle) -> Handle {
-    let h = add_audio_buffer_source_node(mut rt, AudioBufferSourceNode { context: this })
-    rt.host.slots.offline_audio_context.at[this.ix].sources.push(h); h
+    let owner = wrap_offline_audio_context(mut rt, this)
+    add_audio_buffer_source_node(mut rt, AudioBufferSourceNode { context: this, owner })
 }
 pub fn AudioBuffer_sample_rate(rt: js.Runtime, this: Handle) -> f64 { rt.host.slots.audio_buffer.at[this.ix].sample_rate.to_f64() }
 pub fn AudioBuffer_length(rt: js.Runtime, this: Handle) -> i32 { rt.host.slots.audio_buffer.at[this.ix].length.to_i32() }
@@ -42,48 +81,96 @@ pub fn AudioBuffer_duration(rt: js.Runtime, this: Handle) -> f64 { let b = rt.ho
 priv fn audio_channel(mut rt: js.Runtime, this: Handle, channel: i32) -> js.Value fails { js.Throw } {
     let b = rt.host.slots.audio_buffer.at[this.ix]
     if channel < 0 || channel.to_u32() >= b.channels { fail dom_error(mut rt, "IndexSizeError", "Channel out of range") }
-    rt.rooted(b.views[channel.to_u32()])
+    b.views[channel.to_u32()]
 }
 pub fn AudioBuffer_get_channel_data(mut rt: js.Runtime, this: Handle, channel: i32) -> js.Value fails { js.Throw } { audio_channel(mut rt, this, channel)? }
 pub fn AudioBuffer_copy_to_channel(mut rt: js.Runtime, this: Handle, source: js.Value, channel_number: i32, start: i32) fails { js.Throw } {
     if start < 0 { fail dom_error(mut rt, "IndexSizeError", "Offset out of range") }
     let target = audio_channel(mut rt, this, channel_number)?
-    let b = rt.host.slots.audio_buffer.at[this.ix].clone()
-    if start.to_u32() > b.length { fail dom_error(mut rt, "IndexSizeError", "Offset out of range") }
-    let values = rt.iterate_to_vec(source)?
-    let n = std.num.min(values.len().to_u32(), b.length - start.to_u32())
-    for i in 0..n { rt.set(target, rt.key("${start.to_u32() + i}"), js.Value.num(rt.to_number(values[i])?))? }
+    let length = rt.host.slots.audio_buffer.at[this.ix].length
+    rt.float32_samples(target, start.to_u32(), source, 0, length, false, 1.0)?
 }
+
 pub fn AudioBufferSourceNode_buffer(rt: js.Runtime, this: Handle) -> Handle { rt.host.slots.audio_buffer_source_node.at[this.ix].buffer }
-pub fn AudioBufferSourceNode_set_buffer(mut rt: js.Runtime, this: Handle, buffer: Handle) { rt.host.slots.audio_buffer_source_node.at[this.ix].buffer = buffer }
-pub fn AudioBufferSourceNode_connect(mut rt: js.Runtime, this: Handle, destination: Handle) -> Handle fails { js.Throw } { if rt.host.slots.audio_buffer_source_node.at[this.ix].context != rt.host.slots.audio_destination_node.at[destination.ix].context { fail dom_error(mut rt, "InvalidAccessError", "Destination belongs to another context") }; rt.host.slots.audio_buffer_source_node.at[this.ix].connected = true; destination }
-pub fn AudioBufferSourceNode_start(mut rt: js.Runtime, this: Handle, when: f64, offset: f64, duration: Option<f64>) fails { js.Throw } { if rt.host.slots.audio_buffer_source_node.at[this.ix].started { fail dom_error(mut rt, "InvalidStateError", "Source has already started") }; if when < 0.0 || offset < 0.0 || !when.is_finite() || !offset.is_finite() || duration is .Some(d) && (!d.is_finite() || d < 0.0) { fail rt.range_error("Invalid start time") }; rt.host.slots.audio_buffer_source_node.at[this.ix].started = true; rt.host.slots.audio_buffer_source_node.at[this.ix].when = when; rt.host.slots.audio_buffer_source_node.at[this.ix].offset = offset; rt.host.slots.audio_buffer_source_node.at[this.ix].duration = duration }
-pub fn OfflineAudioContext_start_rendering(mut rt: js.Runtime, this: Handle) -> js.Value fails { js.Throw } {
-    if rt.host.slots.offline_audio_context.at[this.ix].rendered { let p = rt.new_promise(); rt.reject(p, dom_error(mut rt, "InvalidStateError", "Rendering has already started").v); return p }
-    rt.host.slots.offline_audio_context.at[this.ix].rendered = true
+pub fn AudioBufferSourceNode_set_buffer(mut rt: js.Runtime, this: Handle, buffer: Handle) fails { js.Throw } {
+    if buffer.is_some() && rt.host.slots.audio_buffer_source_node.at[this.ix].buffer.is_some() {
+        fail dom_error(mut rt, "InvalidStateError", "Buffer already set")
+    }
+    let data = wrap_audio_buffer(mut rt, buffer)
+    rt.host.slots.audio_buffer_source_node.at[this.ix].data = data
+    rt.host.slots.audio_buffer_source_node.at[this.ix].buffer = buffer
+}
+pub fn AudioBufferSourceNode_connect(mut rt: js.Runtime, this: Handle, destination: Handle) -> Handle fails { js.Throw } {
+    if rt.host.slots.audio_buffer_source_node.at[this.ix].owner != rt.host.slots.audio_destination_node.at[destination.ix].owner {
+        fail dom_error(mut rt, "InvalidAccessError", "Destination belongs to another context")
+    }
+    rt.host.slots.audio_buffer_source_node.at[this.ix].connected = true
+    destination
+}
+pub fn AudioBufferSourceNode_start(mut rt: js.Runtime, this: Handle, when: f64, offset: f64, duration: Option<f64>) fails { js.Throw } {
+    if rt.host.slots.audio_buffer_source_node.at[this.ix].started {
+        fail dom_error(mut rt, "InvalidStateError", "Source has already started")
+    }
+    if when < 0.0 || offset < 0.0 || !when.is_finite() || !offset.is_finite() ||
+        duration is .Some(d) && (!d.is_finite() || d < 0.0) { fail rt.range_error("Invalid start time") }
+    rt.host.slots.audio_buffer_source_node.at[this.ix].started = true
+    rt.host.slots.audio_buffer_source_node.at[this.ix].when = when
+    rt.host.slots.audio_buffer_source_node.at[this.ix].offset = offset
+    rt.host.slots.audio_buffer_source_node.at[this.ix].duration = duration
+    let ctx = rt.host.slots.audio_buffer_source_node.at[this.ix].context
+    if !rt.host.slots.offline_audio_context.at[ctx.ix].rendered {
+        let node = wrap_audio_buffer_source_node(mut rt, this)
+        rt.host.slots.offline_audio_context.at[ctx.ix].sources.push((this, node))
+    }
+}
+
+priv fn audio_frame(seconds: f64, rate: f32, limit: u32) -> u32 {
+    let f = seconds * rate.to_f64()
+    if f >= limit.to_f64() { limit } else { std.f64.round(f).to_u32() }
+}
+
+priv fn render_pcm(mut rt: js.Runtime, this: Handle) -> Handle fails { js.Throw } {
     let c = rt.host.slots.offline_audio_context.at[this.ix].clone()
     let out = OfflineAudioContext_create_buffer(mut rt, this, c.channels.to_i32(), c.length.to_i32(), c.sample_rate)?
-    // Snapshot source handles before touching output storage. Each started, connected source mixes
-    // its source frames into matching output channels, clipped to the finite render quantum.
-    let sources = rt.host.slots.offline_audio_context.at[this.ix].sources.clone()
-    for h in sources {
-        let source = rt.host.slots.audio_buffer_source_node.at[h.ix]
-        if !source.connected || !source.started || source.buffer == NO_HANDLE { continue }
+    let output = rt.host.slots.audio_buffer.at[out.ix].views.clone()
+    for pair in c.sources {
+        let source = rt.host.slots.audio_buffer_source_node.at[pair.0.ix]
+        if !source.connected || source.buffer.is_none() { continue }
         let input = rt.host.slots.audio_buffer.at[source.buffer.ix].clone()
-        if input.sample_rate != c.sample_rate { fail dom_error(mut rt, "NotSupportedError", "Sample-rate conversion is not supported") }
-        let start = std.f64.floor(source.when * c.sample_rate.to_f64()).max(0.0).to_u32()
-        let offset = std.f64.floor(source.offset * input.sample_rate.to_f64()).max(0.0).to_u32()
-        if start >= c.length || offset >= input.length { continue }
-        let requested = if source.duration is .Some(d) { std.f64.floor(d * input.sample_rate.to_f64()).max(0.0).to_u32() } else { input.length - offset }
-        let frames = std.num.min(requested, std.num.min(input.length - offset, c.length - start))
-        let channels = std.num.min(input.channels, c.channels)
-        for channel in 0..channels {
-            for frame in 0..frames {
-                let from = offset + frame
-                let to = start + frame
-                let input_view = rt.rooted(input.views[channel]); let output_view = rt.rooted(rt.host.slots.audio_buffer.at[out.ix].views[channel]); let x = rt.to_number(rt.get(input_view, rt.key("$from"))?)?; let y = rt.to_number(rt.get(output_view, rt.key("$to"))?)?; rt.set(output_view, rt.key("$to"), js.Value.num(x + y))?
-            }
+        if input.sample_rate != c.sample_rate {
+            fail dom_error(mut rt, "NotSupportedError", "Sample-rate conversion is not supported")
+        }
+        let start = audio_frame(source.when, c.sample_rate, c.length)
+        let offset = audio_frame(source.offset, input.sample_rate, input.length)
+        let available = std.num.min(input.length - offset, c.length - start)
+        let frames = if source.duration is .Some(d) { audio_frame(d, c.sample_rate, available) } else { available }
+        if frames == 0 { continue }
+        if input.channels == 2 && c.channels == 1 {
+            for v in input.views { rt.float32_samples(output[0], start, v, offset, frames, true, 0.5)? }
+        } else if input.channels == 1 && c.channels == 2 {
+            for v in output { rt.float32_samples(v, start, input.views[0], offset, frames, true, 1.0)? }
+        } else if input.channels == c.channels {
+            for ch in 0..c.channels { rt.float32_samples(output[ch], start, input.views[ch], offset, frames, true, 1.0)? }
+        } else {
+            fail dom_error(mut rt, "NotSupportedError", "Unsupported channel conversion")
         }
     }
-    let p = rt.new_promise(); rt.resolve(p, wrap_audio_buffer(mut rt, out)); p
+    out
+}
+
+pub fn OfflineAudioContext_start_rendering(mut rt: js.Runtime, this: Handle) -> js.Value fails { js.Throw } {
+    let p = rt.new_promise()
+    if rt.host.slots.offline_audio_context.at[this.ix].rendered {
+        let e = dom_error(mut rt, "InvalidStateError", "Rendering has already started")
+        rt.reject(p, e.v)
+        return p
+    }
+    rt.host.slots.offline_audio_context.at[this.ix].rendered = true
+    let rendered = try render_pcm(mut rt, this)
+    rt.host.slots.offline_audio_context.at[this.ix].sources.clear()
+    match rendered {
+        .Ok(out) => rt.resolve(p, wrap_audio_buffer(mut rt, out))
+        .Err(e) => rt.reject(p, e.v)
+    }
+    p
 }

@@ -20,9 +20,6 @@ interface AudioBufferSourceNode {
 };
 
 [Exposed=Window]
-interface AudioNode {};
-
-[Exposed=Window]
 interface OfflineAudioContext {
   constructor(long numberOfChannels, long length, float sampleRate);
   readonly attribute AudioDestinationNode destination;
