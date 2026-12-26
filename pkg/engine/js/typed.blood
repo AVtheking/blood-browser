@@ -532,6 +532,12 @@ pub fn Runtime.new_float32_array(mut rt: Runtime, length: u32) -> Value fails { 
     typed_alloc(mut rt, rt.proto(P_INT8_ARRAY + FLOAT32_KIND), FLOAT32_KIND, length.to_u64())?
 }
 
+/// Check a channel before acquiring a multi-channel buffer without
+/// running user code or throwing for a detached view.
+pub fn Runtime.has_float32_samples(rt: Runtime, v: Value) -> bool {
+    rt.class_of(v) == CLASS_TYPED_ARRAY && rt.hidden(v, 3).ix() == FLOAT32_KIND && view_span(rt, v).is_some()
+}
+
 /// Copy or mix a bounded span without allocating property names or invoking
 /// user code. Resolve the views here so offsets and detached buffers are checked.
 pub fn Runtime.float32_samples(mut rt: Runtime, dst: Value, start: u32, src: Value, offset: u32, count: u32, mix: bool, gain: f32) fails { Throw } {

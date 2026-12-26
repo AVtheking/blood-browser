@@ -101,6 +101,9 @@ pub fn AudioBuffer_copy_to_channel(mut rt: js.Runtime, this: Handle, source: js.
 /// a live getChannelData view must not rewrite an earlier source's sound.
 priv fn acquire_channels(mut rt: js.Runtime, buffer: Handle) -> Vec<js.Value> fails { js.Throw } {
     let b = rt.host.slots.audio_buffer.at[buffer.ix].clone()
+    // A detached channel makes the entire buffer unavailable. Preflight
+    // every channel so a later failure cannot leave a partial mix.
+    for v in b.views { if !rt.has_float32_samples(v) { return [] } }
     let samples: Vec<js.Value> = []
     for v in b.views {
         let channel = rt.new_float32_array(b.length)?
@@ -116,7 +119,8 @@ pub fn AudioBufferSourceNode_set_buffer(mut rt: js.Runtime, this: Handle, buffer
         fail dom_error(mut rt, "InvalidStateError", "Buffer already set")
     }
     if buffer.is_some() {
-        if rt.host.slots.audio_buffer_source_node.at[this.ix].started {
+        let ctx = rt.host.slots.audio_buffer_source_node.at[this.ix].context
+        if rt.host.slots.audio_buffer_source_node.at[this.ix].started && !rt.host.slots.offline_audio_context.at[ctx.ix].rendered {
             let acquired = acquire_channels(mut rt, buffer)?
             rt.host.slots.audio_buffer_source_node.at[this.ix].acquired = move acquired
         }
@@ -142,7 +146,9 @@ pub fn AudioBufferSourceNode_start(mut rt: js.Runtime, this: Handle, when: f64, 
     if when < 0.0 || offset < 0.0 || !when.is_finite() || !offset.is_finite() ||
         duration is .Some(d) && (!d.is_finite() || d < 0.0) { fail rt.range_error("Invalid start time") }
     let buffer = rt.host.slots.audio_buffer_source_node.at[this.ix].buffer
-    if buffer.is_some() {
+    let ctx = rt.host.slots.audio_buffer_source_node.at[this.ix].context
+    let rendered = rt.host.slots.offline_audio_context.at[ctx.ix].rendered
+    if buffer.is_some() && !rendered {
         let acquired = acquire_channels(mut rt, buffer)?
         rt.host.slots.audio_buffer_source_node.at[this.ix].acquired = move acquired
     }
@@ -150,8 +156,7 @@ pub fn AudioBufferSourceNode_start(mut rt: js.Runtime, this: Handle, when: f64, 
     rt.host.slots.audio_buffer_source_node.at[this.ix].when = when
     rt.host.slots.audio_buffer_source_node.at[this.ix].offset = offset
     rt.host.slots.audio_buffer_source_node.at[this.ix].duration = duration
-    let ctx = rt.host.slots.audio_buffer_source_node.at[this.ix].context
-    if !rt.host.slots.offline_audio_context.at[ctx.ix].rendered {
+    if !rendered {
         let node = wrap_audio_buffer_source_node(mut rt, this)
         rt.host.slots.offline_audio_context.at[ctx.ix].sources.push((this, node))
     }
@@ -168,7 +173,7 @@ priv fn render_pcm(mut rt: js.Runtime, this: Handle) -> Handle fails { js.Throw 
     let output = rt.host.slots.audio_buffer.at[out.ix].views.clone()
     for pair in c.sources {
         let source = rt.host.slots.audio_buffer_source_node.at[pair.0.ix]
-        if !source.connected || source.buffer.is_none() { continue }
+        if !source.connected || source.buffer.is_none() || source.acquired.is_empty() { continue }
         let input = rt.host.slots.audio_buffer.at[source.buffer.ix].clone()
         let samples = source.acquired.clone()
         if input.sample_rate != c.sample_rate {
