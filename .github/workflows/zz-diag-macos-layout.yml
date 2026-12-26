@@ -34,6 +34,7 @@ jobs:
         if: runner.os == 'macOS'
         shell: bash
         run: |
+          set +e +o pipefail
           export PATH="$HOME/.blood/bin:$PATH"
           D="$RUNNER_TEMP/diag"
           blood test pkg/layout -k "layout.text beyond the limit is left out and the tree says so" --exact --slowest 3 --timeout='layout.text beyond the limit is left out and the tree says so=150' > "$D/real.txt" 2>&1 &
@@ -59,6 +60,7 @@ jobs:
         if: runner.os == 'macOS'
         shell: bash
         run: |
+          set +e +o pipefail
           cd "$RUNNER_TEMP/diag"
           ls -l selected.bin || exit 0
           echo "== default"; /usr/bin/time -l ./selected.bin 0 2>&1 | grep -E 'real|maximum resident|peak memory|page reclaims' || true
