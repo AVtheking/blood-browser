@@ -329,3 +329,10 @@ t('Content Security Policy: scripts, eval, styles, requests, sockets, and the ev
   eq([...new Set(await page.evaluate(() => told))].sort(), ['connect-src url', 'script-src eval', 'script-src-elem inline', 'style-src-attr inline']);
 });
 t('bypassCSP', async ({ browser, base, eq }) => { const c = await browser.newContext({ bypassCSP: true }); const p = await c.newPage(); await p.goto(base + '/csp'); eq(await p.evaluate(() => [window.a, getComputedStyle(document.querySelector('p')).color]), [1, 'rgb(255, 0, 0)']); await c.close(); });
+t('click preserves a focus handler text selection', async ({ page, eq }) => {
+  await page.setContent('<input id=i value=12 onfocus="this.select()">');
+  await page.click('#i');
+  eq(await page.evaluate(() => [i.selectionStart, i.selectionEnd]), [0, 2]);
+  await page.keyboard.type('7');
+  eq(await page.inputValue('#i'), '7');
+});
