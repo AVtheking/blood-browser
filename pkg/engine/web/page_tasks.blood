@@ -43,7 +43,7 @@ priv struct Alarm {
     kind: Callback
     handle: u32
     at: u64
-    // A replay order key, never the wake time. Zero uses the ordinary deadline.
+    // Order among ready tasks only. Zero uses the ordinary deadline.
     rank: u64 = 0
     interval: u64
 }
@@ -115,7 +115,13 @@ pub fn Host.schedule(mut h: Host, kind: Callback, handle: u32, delay_ms: u32, re
         _ => t + delay_ms.to_u64() * 1_000_000
     }
     let interval: u64 = if repeat && kind is .Timer { std.num.max(delay_ms, 1).to_u64() * 1_000_000 } else { 0 }
-    let rank = if turn != 0 && kind is .Timer { turn + delay_ms.to_u64() * 1_000_000 } else { 0 }
+    let rank = if turn != 0 && kind is .Timer {
+        turn + delay_ms.to_u64() * 1_000_000
+    } else if turn == 0 && kind is .Animation && at < t {
+        // A missed tick makes this request ready immediately, but work
+        // already due when it was registered must keep its place.
+        t
+    } else { 0 }
     h.scheduler.alarms.push(Alarm { doc: h.at, kind, handle, at, rank, interval })
 }
 
@@ -278,9 +284,9 @@ priv fn fire(mut p: Page, name: str, target: base.NodeId) {
     let _ = dispatch(mut p, .Event { name: base.own(name), target })
 }
 
-// Do not make a timer ready early. Once two are ready, compare requested
-// delays relative to the task, not the cost of the JS between registrations.
-// Retain queue order on ties. Waiting and timeouts always use real deadlines.
+// Deadlines decide when to wake. Only compare ranks once both tasks
+// are ready. Replay timers rank by requested delay within a turn, late
+// animation requests by registration time. Keep queue order on ties.
 priv fn ready_before(a: Alarm, previous: Alarm, t: u64) -> bool {
     if a.at > t || previous.at > t { return a.at < previous.at }
     let left = if a.rank == 0 { a.at } else { a.rank }
@@ -306,8 +312,7 @@ priv fn next_task(mut p: Page, until: u64) -> u64 {
         let a: view Alarm = p.host.scheduler.alarms[i]
         if a.kind is .Idle && a.at > t {
             if idle == n { idle = i }
-        } else if (!p.host.o.replay_tasks && a.at < wake) ||
-            (p.host.o.replay_tasks && a.at < limit && (pick == n || ready_before(a, p.host.scheduler.alarms[pick], t))) {
+        } else if a.at < limit && (pick == n || ready_before(a, p.host.scheduler.alarms[pick], t)) {
             pick = i
             wake = a.at
         }
