@@ -21,7 +21,8 @@ Without --tools all tools are available. Local files and private networks are of
 
 priv fn mcp_command(args: Vec<str>) -> u8 needs { std.sys.Host, std.os.Libc, std.sys.ProcSys, Sys } fails { ApiError, std.sys.IoError } {
     if args.contains("--help") || args.contains("-h") { std.sys.Stdio.write_out(MCP_HELP)?; return 0 }
-    cdp_serve(tool_config(args)?)?
+    let cfg = tool_config(args)?
+    cdp_serve(cfg)?
 }
 
 priv fn tool_config(args:Vec<str>) -> CdpConfig needs { std.sys.Host } fails { ApiError } {
@@ -96,6 +97,9 @@ priv fn tool_config(args:Vec<str>) -> CdpConfig needs { std.sys.Host } fails { A
     cfg.page.files = false
     cfg.page.private_networks = private_networks
     cfg.page.allow_origins = move origins
+    if pipe && !secret_service_startup(mut cfg.tool_policy) {
+        fail bad("Secret Service startup timed out; restart to refresh credentials.")
+    }
     cfg
 }
 

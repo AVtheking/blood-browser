@@ -105,6 +105,26 @@ def child_mode(base):
             fail("could not store synthetic keyring item")
         asyncio.run(exercise(base, secret, home, data, runtime))
         asyncio.run(exercise(base, secret, home, data, runtime, wrong_origin=True))
+        # Startup resolution is session-local: after the keyring is stopped,
+        # an existing MCP process must fail closed promptly without spawning a
+        # new Secret Service lookup from fill.
+        stopped = subprocess.run(
+            ["pkill", "-f", "gnome-keyring-daemon"], stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL, env=env, timeout=5,
+        )
+        async def unavailable():
+            params = mcp.StdioServerParameters(
+                command=BIN,
+                args=["mcp", "--allow-private-networks", "--secret-service", "STORE157=" + base],
+                env=env,
+            )
+            async with mcp.Client(params, read_timeout_seconds=12) as client:
+                assert not (await call(client, secret, "goto", url=base + "/")).is_error
+                fill = await asyncio.wait_for(
+                    call(client, secret, "fill", selector="#p", secret="STORE157"), timeout=1
+                )
+                assert fill.is_error
+        asyncio.run(unavailable())
 
 
 def main():
