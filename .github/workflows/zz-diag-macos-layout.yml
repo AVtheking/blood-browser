@@ -39,7 +39,7 @@ jobs:
           blood test pkg/layout -k "layout.text beyond the limit is left out and the tree says so" --exact --slowest 3 --timeout='layout.text beyond the limit is left out and the tree says so=150' > real.txt 2>&1 &
           bt=$!
           pid=
-          for _ in $(seq 1 1200); do pid=$(pgrep -x selected.bin | head -1); [[ -n "$pid" ]] && break; sleep 0.05; done
+          for _ in $(seq 1 1200); do pid=$( (pgrep -x selected.bin || true) | head -1); [[ -n "$pid" ]] && break; sleep 0.05; done
           ps -o pid,rss,command -p "$pid" || true
           exe=$(ps -o comm= -p "$pid" || true)
           echo "exe=$exe"; ls -l "$exe" || true
