@@ -201,6 +201,8 @@ priv fn draw_using(mut g: Context, args: DrawArgs,
     let stop = began+(if generous { 1200000000u64 } else { 350000000u64 })
     g.state.until = if g.deadline_ns == 0 { stop } else { std.num.min(stop,g.deadline_ns) }
     g.fuel = if generous { 600000000 } else { 150000000 }
+    g.draw_cut_off = false
+    g.generous_draw_limit = generous
     let stream = g.streams[g.feedback]
     let output = Stream { on:stream.active && !stream.paused }
     if output.on {
@@ -210,7 +212,11 @@ priv fn draw_using(mut g: Context, args: DrawArgs,
     }
     let before = g.target.samples
     let err = draw(mut g.target,g.state,g.programs[g.program],src,g.buffers,g.tex,mut output,mut g.fuel,shade)
-    g.spent += std.perf.now_ns()-began
+    let ended = std.perf.now_ns()
+    g.spent += ended-began
+    // OUT_OF_MEMORY also reports genuine allocation and object-count limits.
+    // Warn only when the wall-clock cap, not the instruction budget, ended a draw.
+    if err == 1285 && g.state.until == stop && ended >= stop { g.draw_cut_off = true }
     if err != 0 { return error(mut g,err) }
     if output.on && !finish_feedback(mut g,output,count*instances) { return error(mut g,1282) }
     if g.counters.occlusion != 0 && g.target.samples != before {
