@@ -258,16 +258,28 @@ pub fn TextTrack_set_mode(mut rt: js.Runtime, this: Handle, value: TextTrackMode
 pub struct WavMetadata { pub duration: f64, pub channels: u16, pub sample_rate: u32 }
 
 pub fn pcm_wav_metadata(bytes: [u8]) -> Option<WavMetadata> {
-    if bytes.len() < 44 || bytes[..4] != b"RIFF" || bytes[8..12] != b"WAVE" || bytes[12..16] != b"fmt " || std.bytes.load_u32_le(bytes,16) < 16 || bytes[36..40] != b"data" { return .None }
-    let format = std.bytes.load_u16_le(bytes,20)
-    let channels = std.bytes.load_u16_le(bytes,22)
-    let rate = std.bytes.load_u32_le(bytes,24)
-    let byte_rate = std.bytes.load_u32_le(bytes,28)
-    let align = std.bytes.load_u16_le(bytes,32)
-    let data = std.bytes.load_u32_le(bytes,40)
-    if data.to_u64() > bytes.len() - 44 { return .None }
-    if format != 1 || channels == 0 || rate == 0 || byte_rate == 0 || align == 0 || align.to_u32() != channels.to_u32() * 2 || byte_rate.to_u64() != rate.to_u64() * align.to_u64() || data.to_u64() % align.to_u64() != 0 { return .None }
-    .Some(WavMetadata { duration: data.to_f64() / byte_rate.to_f64(), channels, sample_rate: rate })
+    if bytes.len() < 12 || bytes[..4] != b"RIFF" || bytes[8..12] != b"WAVE" { return .None }
+    let end = std.bytes.load_u32_le(bytes,4).to_u64() + 8
+    if end > bytes.len() || end < 12 { return .None }
+    let at: u64 = 12
+    let fmt: Option<(u16,u16,u32,u32,u16)> = .None
+    let data: Option<u32> = .None
+    while at + 8 <= end {
+        let size = std.bytes.load_u32_le(bytes,at+4).to_u64()
+        let body = at + 8
+        if size > end - body { return .None }
+        if bytes[at..at+4] == b"fmt " && fmt.is_none() {
+            if size < 16 { return .None }
+            fmt = .Some((std.bytes.load_u16_le(bytes,body),std.bytes.load_u16_le(bytes,body+2),std.bytes.load_u32_le(bytes,body+4),std.bytes.load_u32_le(bytes,body+8),std.bytes.load_u16_le(bytes,body+12)))
+        } else if bytes[at..at+4] == b"data" && data.is_none() { data = .Some(size.to_u32()) }
+        let next = body + size + (size & 1)
+        if next > end && !(bytes[at..at+4] == b"data" && body + size == end) { return .None }
+        at = next
+    }
+    let .Some(f) = fmt else { return .None }; let .Some(data_size) = data else { return .None }
+    if std.bytes.load_u16_le(bytes,12 + 8 + 14) != 16 { return .None }
+    if f.0 != 1 || f.1 == 0 || f.2 == 0 || f.3 == 0 || f.4 == 0 || f.4.to_u32() != f.1.to_u32()*2 || f.3.to_u64() != f.2.to_u64()*f.4.to_u64() || data_size.to_u64()%f.4.to_u64()!=0 { return .None }
+    .Some(WavMetadata { duration:data_size.to_f64()/f.3.to_f64(), channels:f.1, sample_rate:f.2 })
 }
 
 
@@ -275,9 +287,11 @@ pub fn media_request(mut h: Host, n: base.NodeId) {
     let i = media_ix(mut h, n)
     h.html_api.media[i].duration = std.f64.NAN
     let src = attr_or_empty(h.doc, n, base.atom.SRC)
+    if src.is_empty() { let child = h.doc.find(n, base.atom.SOURCE); if child.is_some() { src = attr_or_empty(h.doc, child, base.atom.SRC) } else { return } }
+    if src.is_empty() { if h.o.scripts { h.html_api.media_events.push((n, "error")) }; return }
     let .Some(url) = h.resolve(src) else { if h.o.scripts { h.html_api.media_events.push((n, "error")) }; return }
     h.html_api.media[i].url = url.clone()
-    let _ = h.request(net.Request { url, dest: .Media, mode: .Cors, credentials: .SameOrigin, referrer: h.doc.url.clone() }, .Media(i))
+    let _ = h.request(net.Request { url, dest: .Media, mode: if h.doc.has_attr(n, base.atom.CROSSORIGIN) { .Cors } else { .NoCors }, credentials: if attr_or_empty(h.doc,n,base.atom.CROSSORIGIN) == "use-credentials" { .Include } else { .SameOrigin }, referrer: h.doc.url.clone() }, .Media(i))
 }
 
 pub fn media_arrived(mut h: Host, i: u32, bytes: Option<Vec<u8>>) {
