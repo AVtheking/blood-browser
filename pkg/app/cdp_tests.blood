@@ -24,6 +24,13 @@ test "Chrome's command line is understood, and unknown flags are let through" {
     assert wants_cdp(["serve", "--cdp"]) && wants_cdp(["--remote-debugging-pipe"]) && !wants_cdp(["serve"]) && !wants_cdp(["screenshot", "http://x/"])
 }
 
+test "proxy auth uses the route selected for the challenged request" {
+    let config = CdpPageConfig { proxy: "http=direct://;https=https://proxy.example:8443" }
+    let proxy = proxy_for_prompt(config, "https://target.example/path") ?? fail CdpError { code: 0, message: "missing HTTPS proxy" }
+    assert proxy.scheme == "https" && proxy.host == "proxy.example" && proxy.port == 8443
+    assert proxy_for_prompt(config, "http://target.example/path").is_none()
+}
+
 test "frames between the processes survive arriving in pieces" {
     let all = std.bytes.Bytes.new()
     push_frame(mut all, FRAME_CDP, 77_000, "{\"id\":1}")
