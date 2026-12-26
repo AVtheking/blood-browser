@@ -103,16 +103,9 @@ def child_mode(base):
         )
         if stored.returncode:
             fail("could not store synthetic keyring item")
-        asyncio.run(exercise(base, secret, home, data, runtime))
-        asyncio.run(exercise(base, secret, home, data, runtime, wrong_origin=True))
-        # Startup resolution is session-local: after the keyring is stopped,
-        # an existing MCP process must fail closed promptly without spawning a
-        # new Secret Service lookup from fill.
-        stopped = subprocess.run(
-            ["pkill", "-f", "gnome-keyring-daemon"], stdout=subprocess.DEVNULL,
-            stderr=subprocess.DEVNULL, env=env, timeout=5,
-        )
-        async def unavailable():
+        # Keep one MCP process open, then replace the disposable item's value.
+        # A later fill must use only the startup cache, not contact Secret Service.
+        async def cached_after_change():
             params = mcp.StdioServerParameters(
                 command=BIN,
                 args=["mcp", "--allow-private-networks", "--secret-service", "STORE157=" + base],
@@ -120,11 +113,21 @@ def child_mode(base):
             )
             async with mcp.Client(params, read_timeout_seconds=12) as client:
                 assert not (await call(client, secret, "goto", url=base + "/")).is_error
+                changed = subprocess.run(
+                    ["/usr/bin/secret-tool", "store", "--label=issue157-changed", "blood-browser", "STORE157", "origin", base],
+                    input=b"changed-synthetic-value", stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                    env=env, timeout=10,
+                )
+                assert not changed.returncode
                 fill = await asyncio.wait_for(
                     call(client, secret, "fill", selector="#p", secret="STORE157"), timeout=1
                 )
-                assert fill.is_error
-        asyncio.run(unavailable())
+                assert not fill.is_error
+                assert not (await call(client, secret, "click", role="button", name="go")).is_error
+                await call(client, secret, "wait", ms=150)
+        asyncio.run(exercise(base, secret, home, data, runtime))
+        asyncio.run(cached_after_change())
+        asyncio.run(exercise(base, secret, home, data, runtime, wrong_origin=True))
 
 
 def main():

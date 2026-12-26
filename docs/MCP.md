@@ -78,12 +78,14 @@ provider. The tests use a local search endpoint, not a live provider.
 - For local stdio only, grant a named environment variable for an exact
   HTTPS origin with `--secret NAME=https://example.org`. On Linux, an
   explicitly opted-in Secret Service item may instead be read with
-  `--secret-service NAME=https://example.org`; it looks up the fixed
-  attributes `blood-browser`, `NAME`, and the exact origin through
-  `/usr/bin/secret-tool`, with no shell and no secret in arguments. Lookup is
-  limited to five seconds; credentials must be nonempty and at most 4,096
-  bytes. It fails closed if the service, tool, or item is unavailable. HTTP is permitted
-  only for a loopback test origin. Pass the name as `secret` to `fill`,
+  `--secret-service NAME=https://example.org`. After flag validation, stdio MCP
+  resolves every opted-in item once at startup through `/usr/bin/secret-tool`,
+  then retains it only in a private in-memory exact `(origin, name)` cache for
+  that MCP process. There is no per-fill lookup. The total startup lookup budget
+  is five seconds across grants; restart MCP to refresh cached values. It uses
+  fixed `blood-browser`, `NAME`, and exact-origin attributes, with no shell and
+  no secret in arguments. Credentials must be nonempty and at most 4,096 bytes;
+  unavailable items fail closed. HTTP is permitted only for a loopback test origin. Pass the name as `secret` to `fill`,
   not the value. Literal password fills are refused. The browser does not
   copy the launching environment into page processes. Once a secret is
   used, images and arbitrary evaluation are disabled for that browser,
