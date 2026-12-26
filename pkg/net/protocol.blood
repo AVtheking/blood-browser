@@ -117,6 +117,8 @@ pub struct PeerInfo {
     pub cipher: str
     pub group: str
     pub subject: str
+    /// DNS names and textual IP addresses from the leaf certificate subjectAltName.
+    pub san: Vec<str>
     pub issuer: str
     pub start: i64
     pub end: i64
