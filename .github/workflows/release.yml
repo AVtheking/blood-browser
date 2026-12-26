@@ -71,7 +71,7 @@ jobs:
   # without publishing. Remove before merging.
   tmp-pack:
     needs: archive
-    if: github.event_name == 'workflow_dispatch'
+    if: ${{ !cancelled() && needs.archive.result == 'success' && github.event_name == 'workflow_dispatch' }}
     runs-on: jog-4vcpu
     timeout-minutes: 10
     outputs:
@@ -112,6 +112,7 @@ jobs:
           overwrite: true
   tmp-release:
     needs: tmp-pack
+    if: ${{ !cancelled() && needs.tmp-pack.result == 'success' }}
     runs-on: jog-4vcpu
     timeout-minutes: 10
     steps:
@@ -128,6 +129,7 @@ jobs:
           test ! -e release/release
   tmp-npm:
     needs: [tmp-pack, tmp-release]
+    if: ${{ !cancelled() && needs.tmp-pack.result == 'success' && needs.tmp-release.result == 'success' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     steps:
