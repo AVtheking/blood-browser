@@ -1,0 +1,69 @@
+name: TEMP diag macOS layout text
+# Temporary diagnostics for the slow macOS layout.text stress case. Removed before the pull request.
+on:
+  push:
+    branches: ['boat/find-and-fix-the-slow-macos-text-4s2s']
+    paths: ['.github/workflows/zz-diag-macos-layout.yml', 'pkg/layout/zz_diag_scale_tests.blood', 'pkg/layout/*.blood', 'pkg/fonts/*.blood']
+concurrency:
+  group: zz-diag-macos-layout
+  cancel-in-progress: true
+permissions:
+  contents: read
+jobs:
+  diag:
+    runs-on: macos-15
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - name: Machine
+        run: |
+          sw_vers; uname -a; sysctl hw.memsize hw.ncpu hw.pagesize vm.swapusage; vm_stat | head -12
+      - name: Toolchain
+        run: time ./install.sh toolchain
+      - name: Run the probes through blood test
+        shell: bash
+        run: |
+          export PATH="$HOME/.blood/bin:$PATH"
+          mkdir -p "$RUNNER_TEMP/diag"
+          ( for _ in $(seq 1 6000); do
+              f=$(find /tmp /private/tmp "${TMPDIR:-/tmp}" -name 'cohort.bin' -path '*k2-cohort*' 2>/dev/null | head -1)
+              if [[ -n "$f" ]]; then sleep 1; cp "$f" "$RUNNER_TEMP/diag/cohort.bin" && break; fi
+              sleep 0.2
+            done ) &
+          poll=$!
+          /usr/bin/time -l blood test pkg/layout -k "diag scale" --slowest 10 2>&1 | tail -40
+          wait $poll || true
+          ls -l "$RUNNER_TEMP/diag"
+          sysctl vm.swapusage
+          echo "--- the real case alone"
+          /usr/bin/time -l blood test pkg/layout -k "layout.text beyond the limit is left out and the tree says so" --exact --slowest 3 2>&1 | tail -30
+          sysctl vm.swapusage
+      - name: Probes standalone (alphabetical index)
+        shell: bash
+        run: |
+          cd "$RUNNER_TEMP/diag"
+          names=("ascii 125000" "ascii 500000" "cjk 125000" "cjk 250000" "cjk 500000" "cjk 62500")
+          for i in 5 2 3 4 0 1; do
+            echo "=== idx $i: ${names[$i]}"
+            /usr/bin/time -l ./cohort.bin $i 2>&1 | grep -E 'real|maximum resident|page reclaims|page faults|instructions retired|peak memory|swaps' || true
+          done
+          sysctl vm.swapusage
+      - name: sample the 500000 CJK probe
+        shell: bash
+        run: |
+          cd "$RUNNER_TEMP/diag"
+          ./cohort.bin 4 & pid=$!
+          sleep 0.5
+          sample $pid 60 1 -mayDie -file "$RUNNER_TEMP/diag/sample-cjk500k.txt" >/dev/null 2>&1 || sudo sample $pid 60 1 -mayDie -file "$RUNNER_TEMP/diag/sample-cjk500k.txt" || true
+          wait $pid || true
+          sed -n '/Sort by top of stack/,$p' sample-cjk500k.txt | head -60
+          echo "--- call graph (trimmed)"
+          sed -n '/Call graph:/,/Total number in stack/p' sample-cjk500k.txt | head -300 | cut -c1-240
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: diag-macos
+          path: ${{ runner.temp }}/diag/*.txt
+          retention-days: 7

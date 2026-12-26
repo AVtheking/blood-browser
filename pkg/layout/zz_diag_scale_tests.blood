@@ -1,0 +1,19 @@
+namespace layout
+
+// TEMPORARY diagnostics for the slow macOS text stress case; removed before the PR.
+priv fn diag_scale(lines: u64, unit: str) -> Tree {
+    let p = page()
+    let root = add(mut p, 0, style(.Block))
+    let long: str = ""
+    for _ in 0..lines { long.push(unit) }
+    let _ = words(mut p, root, long)
+    let _ = words(mut p, root, "end")
+    solve(p)
+}
+
+test "diag scale cjk 62500" { let t = diag_scale(62_500, "京 word\n"); assert !t.cut }
+test "diag scale cjk 125000" { let t = diag_scale(125_000, "京 word\n"); assert !t.cut }
+test "diag scale cjk 250000" { let t = diag_scale(250_000, "京 word\n"); assert !t.cut }
+test "diag scale cjk 500000" { let t = diag_scale(500_000, "京 word\n"); assert t.cut }
+test "diag scale ascii 125000" { let t = diag_scale(125_000, "a word\n"); assert !t.cut }
+test "diag scale ascii 500000" { let t = diag_scale(500_000, "a word\n"); assert !t.cut }
