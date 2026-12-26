@@ -35,24 +35,27 @@ jobs:
         shell: bash
         run: |
           export PATH="$HOME/.blood/bin:$PATH"
-          cd "$RUNNER_TEMP/diag"
-          blood test pkg/layout -k "layout.text beyond the limit is left out and the tree says so" --exact --slowest 3 --timeout='layout.text beyond the limit is left out and the tree says so=150' > real.txt 2>&1 &
+          D="$RUNNER_TEMP/diag"
+          blood test pkg/layout -k "layout.text beyond the limit is left out and the tree says so" --exact --slowest 3 --timeout='layout.text beyond the limit is left out and the tree says so=150' > "$D/real.txt" 2>&1 &
           bt=$!
           pid=
-          for _ in $(seq 1 1200); do pid=$( (pgrep -x selected.bin || true) | head -1); [[ -n "$pid" ]] && break; sleep 0.05; done
-          ps -o pid,rss,command -p "$pid" || true
-          exe=$(ps -o comm= -p "$pid" || true)
-          echo "exe=$exe"; ls -l "$exe" || true
-          cp "$exe" "$RUNNER_TEMP/diag/selected.bin" || true
-          sleep 2
-          sample "$pid" 20 1 -mayDie -file "$RUNNER_TEMP/diag/sample-real.txt" >/dev/null 2>&1 || true
-          ps -o pid,rss,vsz,time,command -p "$pid" || true
+          for _ in $(seq 1 2400); do pid=$( (pgrep -x selected.bin || true) | head -1); [[ -n "$pid" ]] && break; sleep 0.05; done
+          echo "pid=$pid"
+          if [[ -n "$pid" ]]; then
+            ps -o pid,rss,command -p "$pid" || true
+            exe=$(ps -o command= -p "$pid" | awk '{print $1}' || true)
+            echo "exe=$exe"
+            cp "$exe" "$D/selected.bin" || true
+            sleep 2
+            sample "$pid" 20 1 -mayDie -file "$D/sample-real.txt" >/dev/null 2>&1 || echo "sample failed: $?"
+            ps -o pid,rss,vsz,time,command -p "$pid" || true
+          fi
           wait $bt || true
-          cat real.txt
+          cat "$D/real.txt" | tail -20
           echo "--- top of stack"
-          sed -n '/Sort by top of stack/,$p' sample-real.txt | head -45
+          sed -n '/Sort by top of stack/,$p' "$D/sample-real.txt" | head -45 || true
           echo "--- call graph"
-          sed -n '/Call graph:/,/Total number in stack/p' sample-real.txt | head -400 | cut -c1-260
+          sed -n '/Call graph:/,/Total number in stack/p' "$D/sample-real.txt" | head -400 | cut -c1-260 || true
       - name: Allocator toggles on the captured binary (macOS)
         if: runner.os == 'macOS'
         shell: bash
