@@ -7,7 +7,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import { plan, stamp } from './version.mjs';
-import { publishAll } from './npm/publish.mjs';
+import { metadata, publishAll } from './npm/publish.mjs';
 
 function sandbox(t) {
   const cwd = process.cwd();
@@ -120,6 +120,26 @@ test('the real publish command treats npm/<file>.tgz as a local tarball', async 
   assert.doesNotMatch(output, /ls-remote|Permission denied/);
   assert.match(output, /\+ @context-dot-dev\/blood-browser-probe@0\.1\.2/);
   assert.ok(seen.includes('GET /@context-dot-dev%2fblood-browser-probe'), seen.join('\n'));
+});
+
+test('registry reads bypass the CDN cache and allow only a new Windows package to be missing', async t => {
+  const seen = [];
+  const server = createServer((req, res) => {
+    seen.push(req.url);
+    if (req.url.startsWith('/@context-dot-dev%2fblood-browser-linux-x64?')) {
+      res.writeHead(200, { 'content-type': 'application/json' }).end('{"versions":{"0.1.2":{}}}');
+    } else res.writeHead(404).end();
+  });
+  await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
+  t.after(() => server.close());
+  const from = 'http://127.0.0.1:' + server.address().port + '/';
+  assert.deepEqual(await metadata('@context-dot-dev/blood-browser-linux-x64', from), { versions: { '0.1.2': {} } });
+  assert.deepEqual(await metadata('@context-dot-dev/blood-browser-linux-x64', from), { versions: { '0.1.2': {} } });
+  assert.deepEqual(await metadata('@context-dot-dev/blood-browser-win32-x64', from), { versions: {} });
+  await assert.rejects(metadata('@context-dot-dev/blood-browser', from), /registry returned 404/);
+  // Every read has its own query, so a cached copy from before the upload is never reused.
+  assert.equal(new Set(seen).size, seen.length);
+  assert.ok(seen.every(url => /^\/@context-dot-dev%2fblood-browser[-a-z0-9]*\?fresh=/.test(url)), seen.join('\n'));
 });
 
 test('the npm entry point rejects forks, PRs and other refs before reading tarballs', () => {

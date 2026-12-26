@@ -11,8 +11,11 @@ const launcher = '@context-dot-dev/blood-browser';
 // Verify the new platform first so a missing trusted publisher cannot leave a partial Unix release.
 const packages = ['-win32-x64', '-linux-x64', '-linux-arm64', '-darwin-arm64', ''].map(suffix => launcher + suffix);
 
-async function metadata(name) {
-  const res = await fetch(registry + name.replaceAll('/', '%2f'), {
+// registry.npmjs.org's CDN ignores a no-cache request header and serves packuments up to 300 seconds old, longer
+// than the wait after publishing. A query it has not seen goes to the registry itself.
+let reads = 0;
+export async function metadata(name, from = registry) {
+  const res = await fetch(from + name.replaceAll('/', '%2f') + '?fresh=' + Date.now() + '-' + reads++, {
     headers: { 'cache-control': 'no-cache' }, signal: AbortSignal.timeout(15000),
   });
   // A package with a new trusted publisher may not have any versions yet.
