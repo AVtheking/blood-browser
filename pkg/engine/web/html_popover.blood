@@ -121,7 +121,7 @@ priv fn pop_light_target(rt: js.Runtime, n: base.NodeId) -> base.NodeId {
         if host_including_ancestor(rt.host.doc, e.node, n) { found = e.node; continue }
         let at = n
         while at.is_some() {
-            if PopoverTargetAttributes_popover_target_element(rt, at) == e.node { found = e.node; break }
+            if PopoverTargetAttributes_popover_target_element(rt, at) == e.node || HTMLButtonElement_command_for_element(rt, at) == e.node { found = e.node; break }
             at = rt.host.doc.at(at).parent
         }
     }
@@ -131,9 +131,8 @@ priv fn pop_light_target(rt: js.Runtime, n: base.NodeId) -> base.NodeId {
 /// Light-dismiss only after a complete primary press whose two endpoints have
 /// the same popover relationship. This keeps drags, cross-popover presses and
 /// non-primary input from closing an unrelated stack.
-priv fn pop_light_dismiss(mut rt: js.Runtime, down: base.NodeId, up: base.NodeId) {
-    if down.is_none() || up.is_none() { return }
-    let keep_down = pop_light_target(rt, down)
+priv fn pop_light_dismiss(mut rt: js.Runtime, keep_down: base.NodeId, up: base.NodeId) {
+    if up.is_none() { return }
     let keep_up = pop_light_target(rt, up)
     if keep_down != keep_up { return }
     pop_close_above(mut rt, keep_down, false) ?? {}
