@@ -1,0 +1,30 @@
+import assert from 'node:assert/strict';
+import http from 'node:http';
+import { chromium } from 'playwright-core';
+const foreign=http.createServer((req,res)=>res.end('<!doctype html><input id=i value=foreign>'));
+await new Promise(r=>foreign.listen(0,'127.0.0.1',r));
+const foreignBase=`http://127.0.0.1:${foreign.address().port}`;
+const redirectOnReturn=process.argv.includes('--redirect-on-return');
+let oneVisits=0;
+const server=http.createServer((req,res)=>{
+  const path=new URL(req.url,'http://x').pathname;
+  if(path==='/one' && ++oneVisits===2 && redirectOnReturn) { res.writeHead(302,{location:foreignBase+'/one'}); return res.end() }
+  res.writeHead(200,{'content-type':'text/html','cache-control':'no-store'});
+  if(path==='/two') return res.end('<!doctype html><p>other</p>');
+  res.end(`<!doctype html><form autocomplete=off><input id=off></form><input id=i><textarea id=t></textarea><input type=checkbox id=c><input id=p type=password><input id=h type=hidden value=initial><input id=f type=file><a href=/two>next</a>`);
+});
+await new Promise(r=>server.listen(0,'127.0.0.1',r));
+const base=`http://127.0.0.1:${server.address().port}`;
+const browser=await chromium.launch({executablePath:process.argv[2]});
+try { const page=await browser.newPage(); page.setDefaultTimeout(6000);
+ await page.goto(base+'/one'); await page.fill('#i','kept'); await page.fill('#t','kept'); await page.check('#c');
+ await page.evaluate(()=>{off.value='private';p.value='secret';h.value='changed'}); await page.click('a'); await page.waitForURL('**/two'); await page.goBack();
+ if (redirectOnReturn) {
+   await page.waitForURL(foreignBase+'/one'); assert.equal(await page.locator('#i').inputValue(),'foreign');
+   console.log('issue-170 redirect-on-return no-leak: passed');
+ } else {
+   await page.waitForURL(base+'/one');
+   assert.deepEqual(await page.evaluate(()=>[i.value,t.value,c.checked,off.value,p.value,h.value,f.value]),['kept','kept',true,'','','initial','']);
+   console.log('issue-170 cross-document form restore: passed');
+ }
+} finally { await browser.close(); server.closeAllConnections(); server.close(); foreign.closeAllConnections(); foreign.close(); }
