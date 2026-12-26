@@ -150,6 +150,11 @@ jobs:
           node packaging/font-smoke.mjs "$PROGRAM"
       - name: Unit tests
         if: inputs.tests
+        env:
+          # On Apple silicon `blood test` defaults to its in-process dev_arm64 image, which re-checks the std
+          # definitions every test reaches instead of reusing the toolchain's std proofs: about 100 minutes on
+          # macos-15. LLVM builds the same tests as native arm64 binaries, as on Linux. Empty elsewhere = default.
+          BLOOD_DEV_BACKEND: ${{ runner.os == 'macOS' && 'llvm' || '' }}
         shell: bash
         run: |
           export PATH="$HOME/.blood/bin:$PATH"
