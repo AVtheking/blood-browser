@@ -2,6 +2,26 @@ namespace app
 
 priv const FRAME_TOOL: u8 = 4
 
+/// Linux Secret Service lookup through the fixed system binary. Arguments are
+/// data-only attributes; the credential value arrives only on stdout.
+priv fn secret_service_value(name:str,origin:str) -> str needs { std.sys.Process } {
+    if std.os.target() != .Linux { return "" }
+    let path = "/usr/bin/secret-tool"
+    let cmd = std.sys.command(path)
+    std.sys.arg(mut cmd,"lookup")
+    std.sys.arg(mut cmd,"blood-browser")
+    std.sys.arg(mut cmd,name)
+    std.sys.arg(mut cmd,"origin")
+    std.sys.arg(mut cmd,origin)
+    std.sys.timeout(mut cmd,5_000_000_000)
+    let out = std.sys.Process.run_status(cmd) ?? return ""
+    if !(out.status is .Code { code:0 }) || out.timed_out || out.stdout.len() > 4097 { return "" }
+    // secret-tool output is an opaque credential, not line-oriented data.
+    // Keep every byte it returns; stripping a newline would mutate a valid secret.
+    if out.stdout.contains("\r") { return "" }
+    base.own(out.stdout)
+}
+
 /// One browser per context, many tabs per browser. The agent can use the
 /// same call envelope and ToolResult without going through a JS facade.
 pub struct ToolResult {
@@ -151,13 +171,18 @@ priv fn tools_call(mut f: Front,mut browser:ToolBrowser,seq:u64,name:str,args:st
     }
     let credential = ""
     if name == "fill" && j_has(args,"secret") {
-        let env = j_str(args,"secret")
+        let secret = j_str(args,"secret")
         let current = origin_of(f.targets[t].url)
-        if !f.cfg.tool_policy.grants.any({ g => g.0 == env && g.1 == current }) || j_has(args,"value") {
-            return .Some(tool_bad("Grant that environment name for this exact origin with --secret on stdio. Do not send a literal password."))
+        // Names are always public identifiers, never a source selector.
+        if secret.starts_with("service:") || secret.is_empty() { return .Some(tool_bad("Use the credential name, not a credential source.")) }
+        let service = "service:$secret"
+        let granted_env = f.cfg.tool_policy.grants.any({ g => g.0 == secret && g.1 == current })
+        let granted_service = f.cfg.tool_policy.grants.any({ g => g.0 == service && g.1 == current })
+        if (!granted_env && !granted_service) || j_has(args,"value") {
+            return .Some(tool_bad("Grant that credential name for this exact origin with --secret or --secret-service on stdio. Do not send a literal password."))
         }
-        let value = std.sys.Env.var(env) ?? ""
-        if value == "" || value.len() > 4096 { return .Some(tool_bad("The granted variable must be set and nonempty.")) }
+        let value = if granted_service { secret_service_value(secret,current) } else { std.sys.Env.var(secret) ?? "" }
+        if value == "" || value.len() > 4096 { return .Some(tool_bad("The granted credential is unavailable, empty, or too long.")) }
         if !browser.masks.contains(value) { browser.masks.push(value.clone()) }
         credential = ",\"credential\":${q(value)},\"origin\":${q(current)}"
     }

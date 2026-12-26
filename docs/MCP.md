@@ -76,7 +76,13 @@ provider. The tests use a local search endpoint, not a live provider.
   require an operator-selected `--download-dir`, with a subdirectory per
   HTTP browser. Files are created exclusively, not overwritten.
 - For local stdio only, grant a named environment variable for an exact
-  HTTPS origin with `--secret NAME=https://example.org`. HTTP is permitted
+  HTTPS origin with `--secret NAME=https://example.org`. On Linux, an
+  explicitly opted-in Secret Service item may instead be read with
+  `--secret-service NAME=https://example.org`; it looks up the fixed
+  attributes `blood-browser`, `NAME`, and the exact origin through
+  `/usr/bin/secret-tool`, with no shell and no secret in arguments. Lookup is
+  limited to five seconds; credentials must be nonempty and at most 4,096
+  bytes. It fails closed if the service, tool, or item is unavailable. HTTP is permitted
   only for a loopback test origin. Pass the name as `secret` to `fill`,
   not the value. Literal password fills are refused. The browser does not
   copy the launching environment into page processes. Once a secret is
