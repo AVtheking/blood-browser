@@ -135,3 +135,24 @@ test "scalar local operands keep their order and never fold across a branch targ
         """, "scalar")?
     assert rt.to_text(value)? == "-5,8,5,31,true"
 }
+
+test "register dispatch yields at the fuel boundary and before a runtime operation" {
+    let code:Vec<Ins> = [
+        Ins { op:65, imm:9 }
+        Ins { op:32, a:1, b:0 }
+        Ins { op:15 }
+    ]
+    let slots:Vec<Slot> = [Slot {},Slot {},Slot {}]
+    let pc:u32 = 0
+    let fuel:u32 = 1
+    run_registers(code,1,mut pc,mut slots,mut fuel)?
+    assert pc == 1 && fuel == 0 && slots[1].lo == 9 && slots[2].lo == 0
+    fuel = 10
+    run_registers(code,1,mut pc,mut slots,mut fuel)?
+    assert pc == 2 && fuel == 9 && slots[2].lo == 9
+    // A register-only loop must still return to the caller for polling.
+    let branch:Vec<Ins> = [Ins { op:12, imm:0 }]
+    pc = 0
+    run_registers(branch,1,mut pc,mut slots,mut fuel)?
+    assert pc == 0 && fuel == 0
+}
