@@ -36,6 +36,16 @@ test "same-document fragment navigation does not consume a form POST" {
     let .Some(active) = c.nav else { assert false }
     assert active.url == "http://127.0.0.1:8080/p#result"
     c.form = .None
+    p.host.tools.scripts_off = true
     let fragment = navigate(mut c, mut p, 0, "http://127.0.0.1:8080/p#other", "", 0, 0)?
     assert fragment.is_some() && c.frames[0].url == "http://127.0.0.1:8080/p#other"
+
+    c.frames[0].url = "http://127.0.0.1:8080/p"
+    p.host.doc.url = "http://127.0.0.1:8080/p"
+    p.host.tools.scripts_off = false
+    let _ = p.evaluate("addEventListener('beforeunload', e => { e.preventDefault(); e.returnValue='stay' }); true")?
+    c.touched = true
+    c.form = .Some(net.Request { url: "http://127.0.0.1:8080/p#result", method: "POST", body: std.bytes.of_str("a=1") })
+    let blocked = navigate(mut c, mut p, 0, "http://127.0.0.1:8080/p#result", "", 0, 0)?
+    assert blocked == .Some("{\"frameId\":\"target\",\"errorText\":\"net::ERR_ABORTED\"}") && c.nav.is_none()
 }
