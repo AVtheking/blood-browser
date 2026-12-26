@@ -320,6 +320,8 @@ pub fn user_up(mut rt: js.Runtime, n: base.NodeId, p: Pointer) {
         return
     }
     let layers = rt.host.doc.top_layer.len()
+    pop_light_dismiss(mut rt, from, n)
+    if !connected(rt.host.doc, on) { return }
     let _ = mouse_notify(mut rt, on, "click", p.count, base.NO_NODE)
     if p.count > 0 && p.count % 2 == 0 && connected(rt.host.doc, on) { let _ = mouse_notify(mut rt, on, "dblclick", 2, base.NO_NODE) }
     // A click can hide its own target or put a backdrop over it.

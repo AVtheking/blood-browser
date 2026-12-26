@@ -142,6 +142,8 @@ priv fn input_click(mut rt: js.Runtime, node: base.NodeId, count: i32) {
     let (compat, _) = input_down(mut rt, node, count)
     input_up(mut rt, node, node, count, compat)
     if !connected(rt.host.doc, node) { return }
+    pop_light_dismiss(mut rt, node, node)
+    if !connected(rt.host.doc, node) { return }
     let _ = mouse_notify(mut rt, node, "click", count, base.NO_NODE)
     if count == 2 { let _ = mouse_notify(mut rt, node, "dblclick", 2, base.NO_NODE) }
 }
