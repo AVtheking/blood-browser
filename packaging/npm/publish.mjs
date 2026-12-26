@@ -2,6 +2,7 @@
 import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { readFileSync } from 'node:fs';
+import path from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { pathToFileURL } from 'node:url';
 
@@ -20,9 +21,11 @@ async function metadata(name) {
   return res.json();
 }
 
-function publish(file) {
-  execFileSync('npm', ['publish', file, '--registry', registry, '--access', 'public', '--tag', 'latest',
-    '--ignore-scripts', '--provenance'], { stdio: 'inherit' });
+// npm reads a bare "npm/<file>.tgz" as the GitHub repository npm/<file>.tgz. An absolute path is always a local tarball.
+// Tests pass a local registry and --dry-run; publishing uses the defaults.
+export function publish(file, { to = registry, extra = [] } = {}) {
+  execFileSync('npm', ['publish', path.resolve(file), '--registry', to, '--access', 'public', '--tag', 'latest',
+    '--ignore-scripts', '--provenance', ...extra], { stdio: 'inherit' });
 }
 
 export async function publishAll(version, read = metadata, upload = publish) {

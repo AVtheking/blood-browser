@@ -1,7 +1,8 @@
 import assert from 'node:assert/strict';
-import { execFileSync, spawnSync } from 'node:child_process';
+import { execFileSync, spawn, spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { createServer } from 'node:http';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
@@ -16,6 +17,7 @@ function sandbox(t) {
     process.chdir(cwd);
     rmSync(dir, { recursive: true, force: true });
   });
+  return dir;
 }
 
 test('choose a patch, resume the same commit, reject stale runs and occupied tags', t => {
@@ -83,6 +85,41 @@ test('stop on partial failure, resume in platform-first order, and never overwri
   writeFileSync(files[0], 'different contents');
   await assert.rejects(publishAll('0.1.2', read, push), /different contents/);
   assert.deepEqual(uploaded, files);
+});
+
+test('the real publish command treats npm/<file>.tgz as a local tarball', async t => {
+  // publishAll passes paths relative to the checkout. Run the real npm CLI with the exact publish() arguments
+  // against a local registry and --dry-run, so nothing leaves this machine.
+  const dir = sandbox(t);
+  mkdirSync('npm');
+  mkdirSync('probe');
+  writeFileSync('probe/package.json', JSON.stringify({
+    name: '@context-dot-dev/blood-browser-probe', version: '0.1.2', license: 'MIT',
+    repository: { type: 'git', url: 'git+https://github.com/context-dot-dev/blood-browser.git' },
+  }));
+  writeFileSync('npmrc', '');
+  const env = { ...process.env, npm_config_userconfig: join(dir, 'npmrc'), GIT_SSH_COMMAND: 'false', GIT_TERMINAL_PROMPT: '0' };
+  execFileSync('npm', ['pack', '--pack-destination', '../npm'], { cwd: 'probe', env, stdio: 'ignore' });
+  const seen = [];
+  const server = createServer((req, res) => {
+    seen.push(req.method + ' ' + req.url);
+    res.writeHead(404, { 'content-type': 'application/json' }).end('{}');
+  });
+  await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
+  t.after(() => server.close());
+  const to = 'http://127.0.0.1:' + server.address().port + '/';
+  // A child process, because publish() blocks this event loop while npm talks to the server.
+  const script = 'const { publish } = await import(' + JSON.stringify(new URL('./npm/publish.mjs', import.meta.url).href) +
+    '); publish("npm/context-dot-dev-blood-browser-probe-0.1.2.tgz", { to: ' + JSON.stringify(to) + ', extra: ["--dry-run"] });';
+  const child = spawn(process.execPath, ['--input-type=module', '-e', script], { env, timeout: 60000 });
+  let output = '';
+  child.stdout.on('data', data => { output += data; });
+  child.stderr.on('data', data => { output += data; });
+  const status = await new Promise(resolve => child.on('close', resolve));
+  assert.equal(status, 0, output);
+  assert.doesNotMatch(output, /ls-remote|Permission denied/);
+  assert.match(output, /\+ @context-dot-dev\/blood-browser-probe@0\.1\.2/);
+  assert.ok(seen.includes('GET /@context-dot-dev%2fblood-browser-probe'), seen.join('\n'));
 });
 
 test('the npm entry point rejects forks, PRs and other refs before reading tarballs', () => {
