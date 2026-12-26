@@ -7737,6 +7737,7 @@ pub fn slot_born(h: web.Host, store: u8, ix: u32) -> u64 {
 pub fn slot_trace(h: web.Host, store: u8, ix: u32, mut m: web.Trace) {
     match store {
         1 => h.slots.abort_controller.at[ix].trace(mut m)
+        5 => h.slots.audio_buffer.at[ix].trace(mut m)
         9 => h.slots.byte_length_queuing_strategy.at[ix].trace(mut m)
         10 => h.slots.css_numeric_array.at[ix].trace(mut m)
         14 => h.slots.css_style_value.at[ix].trace(mut m)
