@@ -25,6 +25,8 @@ pub struct AudioBufferSourceNode {
     pub owner: js.Value = js.UNDEFINED
     pub buffer: Handle = NO_HANDLE
     pub data: js.Value = js.NULL
+    pub assigned: bool = false
+    pub acquired: Vec<js.Value> = []
     pub connected: bool = false
     pub started: bool = false
     pub when: f64 = 0.0
@@ -36,7 +38,11 @@ pub struct AudioBufferSourceNode {
 // handles alone don't keep objects from being collected and reused.
 pub fn AudioBuffer.trace(b: AudioBuffer, mut m: Trace) { for v in b.views { m.value(v) } }
 pub fn AudioDestinationNode.trace(d: AudioDestinationNode, mut m: Trace) { m.value(d.owner) }
-pub fn AudioBufferSourceNode.trace(s: AudioBufferSourceNode, mut m: Trace) { m.value(s.owner); m.value(s.data) }
+pub fn AudioBufferSourceNode.trace(s: AudioBufferSourceNode, mut m: Trace) {
+    m.value(s.owner)
+    m.value(s.data)
+    for channel in s.acquired { m.value(channel) }
+}
 pub fn OfflineAudioContext.trace(c: OfflineAudioContext, mut m: Trace) {
     m.value(c.node)
     for s in c.sources { m.value(s.1) }
@@ -91,10 +97,32 @@ pub fn AudioBuffer_copy_to_channel(mut rt: js.Runtime, this: Handle, source: js.
     rt.float32_samples(target, start.to_u32(), source, 0, length, false, 1.0)?
 }
 
+/// A scheduled source owns the samples it acquired. Later writes through
+/// a live getChannelData view must not rewrite an earlier source's sound.
+priv fn acquire_channels(mut rt: js.Runtime, buffer: Handle) -> Vec<js.Value> fails { js.Throw } {
+    let b = rt.host.slots.audio_buffer.at[buffer.ix].clone()
+    let samples: Vec<js.Value> = []
+    for v in b.views {
+        let channel = rt.new_float32_array(b.length)?
+        rt.float32_samples(channel, 0, v, 0, b.length, false, 1.0)?
+        samples.push(channel)
+    }
+    move samples
+}
+
 pub fn AudioBufferSourceNode_buffer(rt: js.Runtime, this: Handle) -> Handle { rt.host.slots.audio_buffer_source_node.at[this.ix].buffer }
 pub fn AudioBufferSourceNode_set_buffer(mut rt: js.Runtime, this: Handle, buffer: Handle) fails { js.Throw } {
-    if buffer.is_some() && rt.host.slots.audio_buffer_source_node.at[this.ix].buffer.is_some() {
+    if buffer.is_some() && rt.host.slots.audio_buffer_source_node.at[this.ix].assigned {
         fail dom_error(mut rt, "InvalidStateError", "Buffer already set")
+    }
+    if buffer.is_some() {
+        if rt.host.slots.audio_buffer_source_node.at[this.ix].started {
+            let acquired = acquire_channels(mut rt, buffer)?
+            rt.host.slots.audio_buffer_source_node.at[this.ix].acquired = move acquired
+        }
+        rt.host.slots.audio_buffer_source_node.at[this.ix].assigned = true
+    } else {
+        rt.host.slots.audio_buffer_source_node.at[this.ix].acquired.clear()
     }
     let data = wrap_audio_buffer(mut rt, buffer)
     rt.host.slots.audio_buffer_source_node.at[this.ix].data = data
@@ -113,6 +141,11 @@ pub fn AudioBufferSourceNode_start(mut rt: js.Runtime, this: Handle, when: f64, 
     }
     if when < 0.0 || offset < 0.0 || !when.is_finite() || !offset.is_finite() ||
         duration is .Some(d) && (!d.is_finite() || d < 0.0) { fail rt.range_error("Invalid start time") }
+    let buffer = rt.host.slots.audio_buffer_source_node.at[this.ix].buffer
+    if buffer.is_some() {
+        let acquired = acquire_channels(mut rt, buffer)?
+        rt.host.slots.audio_buffer_source_node.at[this.ix].acquired = move acquired
+    }
     rt.host.slots.audio_buffer_source_node.at[this.ix].started = true
     rt.host.slots.audio_buffer_source_node.at[this.ix].when = when
     rt.host.slots.audio_buffer_source_node.at[this.ix].offset = offset
@@ -137,6 +170,7 @@ priv fn render_pcm(mut rt: js.Runtime, this: Handle) -> Handle fails { js.Throw 
         let source = rt.host.slots.audio_buffer_source_node.at[pair.0.ix]
         if !source.connected || source.buffer.is_none() { continue }
         let input = rt.host.slots.audio_buffer.at[source.buffer.ix].clone()
+        let samples = source.acquired.clone()
         if input.sample_rate != c.sample_rate {
             fail dom_error(mut rt, "NotSupportedError", "Sample-rate conversion is not supported")
         }
@@ -146,11 +180,11 @@ priv fn render_pcm(mut rt: js.Runtime, this: Handle) -> Handle fails { js.Throw 
         let frames = if source.duration is .Some(d) { audio_frame(d, c.sample_rate, available) } else { available }
         if frames == 0 { continue }
         if input.channels == 2 && c.channels == 1 {
-            for v in input.views { rt.float32_samples(output[0], start, v, offset, frames, true, 0.5)? }
+            for v in samples { rt.float32_samples(output[0], start, v, offset, frames, true, 0.5)? }
         } else if input.channels == 1 && c.channels == 2 {
-            for v in output { rt.float32_samples(v, start, input.views[0], offset, frames, true, 1.0)? }
+            for v in output { rt.float32_samples(v, start, samples[0], offset, frames, true, 1.0)? }
         } else if input.channels == c.channels {
-            for ch in 0..c.channels { rt.float32_samples(output[ch], start, input.views[ch], offset, frames, true, 1.0)? }
+            for ch in 0..c.channels { rt.float32_samples(output[ch], start, samples[ch], offset, frames, true, 1.0)? }
         } else {
             fail dom_error(mut rt, "NotSupportedError", "Unsupported channel conversion")
         }
@@ -167,7 +201,8 @@ pub fn OfflineAudioContext_start_rendering(mut rt: js.Runtime, this: Handle) -> 
     }
     rt.host.slots.offline_audio_context.at[this.ix].rendered = true
     let rendered = try render_pcm(mut rt, this)
-    rt.host.slots.offline_audio_context.at[this.ix].sources.clear()
+    let sources = std.mem.take(mut rt.host.slots.offline_audio_context.at[this.ix].sources)
+    for pair in sources { rt.host.slots.audio_buffer_source_node.at[pair.0.ix].acquired.clear() }
     match rendered {
         .Ok(out) => rt.resolve(p, wrap_audio_buffer(mut rt, out))
         .Err(e) => rt.reject(p, e.v)
