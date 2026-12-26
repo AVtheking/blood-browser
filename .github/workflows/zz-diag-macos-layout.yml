@@ -11,7 +11,11 @@ permissions:
   contents: read
 jobs:
   diag:
-    runs-on: macos-15
+    strategy:
+      fail-fast: false
+      matrix:
+        runner: [macos-15, ubuntu-24.04-arm]
+    runs-on: ${{ matrix.runner }}
     timeout-minutes: 45
     steps:
       - uses: actions/checkout@v7
@@ -19,13 +23,16 @@ jobs:
           persist-credentials: false
       - name: Machine
         run: |
-          sw_vers; uname -a; sysctl hw.memsize hw.ncpu hw.pagesize vm.swapusage; vm_stat | head -12
+          if [[ "$RUNNER_OS" == macOS ]]; then sw_vers; sysctl hw.memsize hw.ncpu hw.pagesize vm.swapusage; vm_stat | head -12; else free -m; nproc; fi; uname -a
       - name: Toolchain
-        run: time ./install.sh toolchain
+        run: |
+          if [[ "$RUNNER_OS" == Linux ]]; then sudo apt-get update -qq && sudo apt-get install -y -qq clang lld time >/dev/null; fi
+          time ./install.sh toolchain
       - name: Run the probes through blood test
         shell: bash
         run: |
           export PATH="$HOME/.blood/bin:$PATH"
+          if [[ "$RUNNER_OS" == macOS ]]; then T="/usr/bin/time -l"; else T="/usr/bin/time -v"; fi
           mkdir -p "$RUNNER_TEMP/diag"
           ( for _ in $(seq 1 6000); do
               f=$(find /tmp /private/tmp "${TMPDIR:-/tmp}" -name 'cohort.bin' -path '*k2-cohort*' 2>/dev/null | head -1)
@@ -33,13 +40,13 @@ jobs:
               sleep 0.2
             done ) &
           poll=$!
-          /usr/bin/time -l blood test pkg/layout -k "diag scale" --slowest 10 2>&1 | tail -40
+          $T blood test pkg/layout -k "diag scale" --slowest 10 2>&1 | tail -40 || true
           wait $poll || true
           ls -l "$RUNNER_TEMP/diag"
-          sysctl vm.swapusage
+          sysctl vm.swapusage || true
           echo "--- the real case alone"
-          /usr/bin/time -l blood test pkg/layout -k "layout.text beyond the limit is left out and the tree says so" --exact --slowest 3 2>&1 | tail -30
-          sysctl vm.swapusage
+          $T blood test pkg/layout -k "layout.text beyond the limit is left out and the tree says so" --exact --slowest 3 2>&1 | tail -30 || true
+          sysctl vm.swapusage || true
       - name: Probes standalone (alphabetical index)
         shell: bash
         run: |
@@ -47,10 +54,15 @@ jobs:
           names=("ascii 125000" "ascii 500000" "cjk 125000" "cjk 250000" "cjk 500000" "cjk 62500")
           for i in 5 2 3 4 0 1; do
             echo "=== idx $i: ${names[$i]}"
-            /usr/bin/time -l ./cohort.bin $i 2>&1 | grep -E 'real|maximum resident|page reclaims|page faults|instructions retired|peak memory|swaps' || true
+            if [[ "$RUNNER_OS" == macOS ]]; then
+              /usr/bin/time -l ./cohort.bin $i 2>&1 | grep -E 'real|maximum resident|page reclaims|page faults|instructions retired|peak memory|swaps' || true
+            else
+              /usr/bin/time -v ./cohort.bin $i 2>&1 | grep -E 'Elapsed|User time|System time|Maximum resident|page faults' || true
+            fi
           done
-          sysctl vm.swapusage
+          sysctl vm.swapusage || true
       - name: sample the 500000 CJK probe
+        if: runner.os == 'macOS'
         shell: bash
         run: |
           cd "$RUNNER_TEMP/diag"
@@ -64,6 +76,6 @@ jobs:
       - uses: actions/upload-artifact@v7
         if: always()
         with:
-          name: diag-macos
+          name: diag-${{ matrix.runner }}
           path: ${{ runner.temp }}/diag/*.txt
           retention-days: 7
