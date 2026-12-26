@@ -66,7 +66,15 @@ jobs:
         run: |
           if [[ "$RUNNER_OS" != Linux ]]; then sysctl hw.memsize vm.swapusage; exit 0; fi
           # The helper exits without cleanup when memory plus swap is already sufficient.
-          packaging/ci/provision-compiler-memory.sh --free-disk
+          if (( $(awk '/^(MemTotal|SwapTotal):/ { n += $2 } END { print n + 0 }' /proc/meminfo) < 20*1024*1024 )); then
+            df -h / /mnt 2>/dev/null || true
+            # Best-effort cleanup only; provisioning itself remains strict.
+            sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /usr/local/.ghcup /opt/hostedtoolcache/CodeQL \
+              /usr/share/swift /usr/local/share/powershell /usr/local/share/chromium /opt/microsoft /opt/google \
+              /usr/lib/jvm /usr/local/julia* /opt/az /usr/local/aws-cli 2>/dev/null || true
+            sudo docker image prune -af >/dev/null 2>&1 || true
+          fi
+          packaging/ci/provision-compiler-memory.sh
       - name: Tools
         shell: bash
         run: |

@@ -37,11 +37,12 @@ jobs:
           persist-credentials: false
 
       # install.sh expects 20 GiB of memory and swap together. Runners that
-      # already have it skip this; others get swap and best-effort disk cleanup,
-      # and the job fails here rather than forcing an under-provisioned build.
+      # already have it skip this; others get swap, and the job fails here
+      # rather than forcing an under-provisioned build. Hosted runners have
+      # ample disk, so unlike programs.yml this deletes no runner software.
       - name: Provision compiler memory
         shell: bash
-        run: packaging/ci/provision-compiler-memory.sh --free-disk
+        run: packaging/ci/provision-compiler-memory.sh
 
       - name: Install build and runtime dependencies
         shell: bash
