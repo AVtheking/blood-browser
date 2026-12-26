@@ -318,6 +318,10 @@ priv struct RowReads {
 }
 
 priv fn local_height(mut h:Host,n:base.NodeId,id:u32) -> Option<f32> {
+    // On the first read a nonvisual job may not have started indexing.
+    // Use the full layout's fonts_ready and retry loop in that case.
+    if h.font.phase is .Listing | .Indexing ||
+        h.font.phase is .Off && h.io.waker is .Some(_) || h.db.has_pending_fonts() { return .None }
     let cache: view RowReads = h.view.row_reads
     if cache.version == h.doc.version && cache.pass == h.view.style_pass &&
         cache.fonts == h.db.version && cache.scale == h.o.scale && cache.viewport == h.view.size {
@@ -326,6 +330,9 @@ priv fn local_height(mut h:Host,n:base.NodeId,id:u32) -> Option<f32> {
     let sizes:Vec<(base.NodeId,f32)> = []
     let limit = box_limit(h)
     let .Some(answer) = layout.row_height(h.doc,h.view.styles,mut h.db,n,id,h.view.size,h.o.scale,limit,mut sizes) else { return .None }
+    // Shaping can request a new system fallback even with a stable
+    // index. Never expose or cache heights from that provisional solve.
+    if h.db.has_pending_fonts() || h.view.layout_fonts != h.db.version { return .None }
     h.view.row_reads = RowReads { version:h.doc.version, pass:h.view.style_pass, fonts:h.db.version,
         scale:h.o.scale, viewport:h.view.size, sizes:move sizes }
     .Some(answer)

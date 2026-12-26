@@ -56,3 +56,20 @@ test "row reads fall back for size dependencies and generated content" {
     assert run(mut rt,"c.className=''; c.innerHTML='<div style=height:52px></div>'; c.offsetHeight") == "52"
     assert run(mut rt,"r.style.display='flex'; r.style.height='100px'; c.offsetHeight") == "100"
 }
+
+test "a provisional row cannot be cached when shaping requests a font" {
+    let rt = js.Runtime.new()?
+    defer rt.close()
+    lab(mut rt,"""
+        <!doctype html><style>
+        #r {white-space:nowrap}
+        #c {display:inline-block; width:60px}
+        </style><div id=r><div id=c>A</div></div>
+        """)
+    let _ = rt.host.db.declare_web(fonts.WebFace { family:"PendingRow" })
+    rt.host.doc.log_mutations = true
+    assert run(mut rt,"c.getBoundingClientRect().height>0") == "true"
+    assert !rt.host.db.has_pending_fonts()
+    assert run(mut rt,"c.style.fontFamily='PendingRow'; c.offsetHeight>0") == "true"
+    assert rt.host.view.row_reads.sizes.is_empty() && !rt.host.view.layout_dirty
+}
