@@ -60,6 +60,11 @@ priv fn timing_request(h: Host, req: net.Request) -> ResourceClock {
     }
     ResourceClock { initiator: kind, url: strip_fragment(req.url), start: elapsed_ms(h) }
 }
+pub fn Host.timing_control_navigation(mut h: Host, id: u64, req: net.Request) {
+    let clock = timing_request(h, req)
+    timing_start(mut h, id, move clock)
+}
+
 priv fn timing_start(mut h: Host, id: u64, move clock: ResourceClock) {
     if clock.initiator.is_empty() { return }
     if clock.initiator == "navigation" { h.platform.realm.timing.nav = clock.clone() }

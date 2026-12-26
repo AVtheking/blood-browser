@@ -228,11 +228,15 @@ priv fn nav_head(mut c: Cdp, mut p: web.Page, head: net.Head) {
     p.host.view.referrer = nav.referrer.clone()
     p.host.doc.url = nav.url.clone()
     p.host.commit_control_navigation(nav.req)
+    p.host.timing_control_navigation(nav.req, net.Request { url: nav.url.clone(), dest: .Document, mode: .Navigate })
     p.host.loads.insert(nav.req, web.Pending { doc: p.top, what: .Document })
     p.host.active += 1
     let waiting = backlog.any({ e => match e { .Head { id, .. } => id.raw == nav.req, _ => false } })
     p.host.backlog = move backlog
     let done = head.clone()
+    // Control navigation follows redirects itself, so preserve that history for
+    // PerformanceNavigationTiming when the final response is dispatched.
+    if nav.hops > 0 { done.redirected = true }
     done.wire = .None
     // The page took redirects apart itself, so tell it the address it asked for last.
     // A Fetch.continueRequest URL override changes the transport
@@ -549,6 +553,7 @@ priv fn finish_frame_request(mut c: Cdp, mut p: web.Page, id: net.ReqId, respons
             c.frames[frame].doc = p.commit_frame(c.frames[frame].doc, id, from, head.clone())
             p.host.enter(c.frames[frame].doc)
             p.host.commit_control_navigation(id.raw)
+            p.host.timing_control_navigation(id.raw, net.Request { url: head.url.clone(), dest: .Frame, mode: .Navigate })
             p.host.enter(p.top)
             return
         }

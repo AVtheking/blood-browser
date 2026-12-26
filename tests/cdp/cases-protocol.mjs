@@ -132,6 +132,18 @@ t('buttonless mouse release leaves explicit touches alone', async ({ cdp, eq }) 
 });
 
 t('navigation tells its story in order', async ({ cdp, base, eq }) => { const p = await cdp.page(); await p.send('Page.enable'); await p.send('Page.setLifecycleEventsEnabled', { enabled: true }); await p.send('Runtime.enable'); await p.send('Network.enable'); await sleep(50); cdp.events.length = 0; const r = await p.send('Page.navigate', { url: base + '/' }); await cdp.waitAny(m => m.method === 'Page.lifecycleEvent' && m.params.name === 'load' && m.params.loaderId === r.loaderId); const want = ['Network.requestWillBeSent', 'Network.responseReceived', 'Runtime.executionContextsCleared', 'Page.frameNavigated', 'Runtime.executionContextCreated', 'Page.domContentEventFired', 'Page.loadEventFired']; const seen = []; for (const e of cdp.events) if (want.includes(e.method) && !seen.includes(e.method)) seen.push(e.method); eq(seen, want); const q = cdp.events.find(e => e.method === 'Network.requestWillBeSent').params; eq([q.requestId, q.type, q.frameId], [r.loaderId, 'Document', p.targetId]); });
+t('navigation timing is present over CDP after initial navigation, reload, and redirects', async ({ cdp, base, eq }) => {
+  const p = await cdp.page();
+  const timing = async url => {
+    await p.send('Page.navigate', { url });
+    const result = await p.send('Runtime.evaluate', { expression: `JSON.stringify({entries:performance.getEntriesByType('navigation').length,named:performance.getEntriesByName(location.href).length,type:performance.getEntriesByType('navigation')[0]?.type,redirects:performance.getEntriesByType('navigation')[0]?.redirectCount})` });
+    return result.result.value;
+  };
+  eq(await timing(base + '/'), '{"entries":1,"named":1,"type":"navigate","redirects":0}');
+  eq(await timing(base + '/'), '{"entries":1,"named":1,"type":"navigate","redirects":0}');
+  eq(await timing(base + '/redirect2'), '{"entries":1,"named":1,"type":"navigate","redirects":1}');
+});
+
 t('a link to this URL reloads without a same-document event', async ({ cdp, base, eq }) => {
   const page = await cdp.page();
   await page.send('Page.enable');
