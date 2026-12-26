@@ -26,18 +26,19 @@ priv fn secret_service_value(name:str,origin:str,remaining:u64) -> str needs { s
 /// server starts its poller. The total budget is shared to prevent a long
 /// grant list from extending startup indefinitely. A failed grant remains
 /// unavailable for this session; restart to refresh Secret Service values.
-priv fn secret_service_startup(mut opts:ToolPolicy) -> bool needs { std.sys.Process } {
+priv fn secret_service_startup(mut opts:ToolPolicy) needs { std.sys.Process } {
     let deadline = std.perf.now_ns() + 5_000_000_000
     for grant in opts.grants {
         if !grant.0.starts_with("service:") { continue }
         let now = std.perf.now_ns()
-        if now >= deadline { return false }
+        // Keep ordinary MCP tools and values already resolved. Grants not yet
+        // visited are unavailable for this session when the shared budget ends.
+        if now >= deadline { break }
         let name = grant.0[8..]
         let value = secret_service_value(name,grant.1,deadline-now)
         if value == "" || value.len() > 4096 { continue }
         opts.secret_values.insert((grant.1.clone(),base.own(name)),value)
     }
-    true
 }
 
 /// One browser per context, many tabs per browser. The agent can use the

@@ -128,6 +128,26 @@ def child_mode(base):
         asyncio.run(exercise(base, secret, home, data, runtime))
         asyncio.run(cached_after_change())
         asyncio.run(exercise(base, secret, home, data, runtime, wrong_origin=True))
+        # An unavailable first grant consumes the bounded startup lookup time.
+        # MCP must still initialize; the later grant stays unavailable instead
+        # of making ordinary tools or the process fail to start.
+        async def exhausted_budget():
+            params = mcp.StdioServerParameters(
+                command=BIN,
+                args=[
+                    "mcp", "--allow-private-networks",
+                    "--secret-service", "MISSING157=" + base,
+                    "--secret-service", "STORE157=" + base,
+                ],
+                env=env | {"DBUS_SESSION_BUS_ADDRESS": "unix:path=/nonexistent/issue157-bus"},
+            )
+            async with mcp.Client(params, read_timeout_seconds=12) as client:
+                assert not (await call(client, secret, "goto", url=base + "/")).is_error
+                fill = await asyncio.wait_for(
+                    call(client, secret, "fill", selector="#p", secret="STORE157"), timeout=1
+                )
+                assert fill.is_error
+        asyncio.run(exhausted_budget())
 
 
 def main():

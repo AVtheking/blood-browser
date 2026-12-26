@@ -82,10 +82,11 @@ provider. The tests use a local search endpoint, not a live provider.
   resolves every opted-in item once at startup through `/usr/bin/secret-tool`,
   then retains it only in a private in-memory exact `(origin, name)` cache for
   that MCP process. There is no per-fill lookup. The total startup lookup budget
-  is five seconds across grants; restart MCP to refresh cached values. It uses
-  fixed `blood-browser`, `NAME`, and exact-origin attributes, with no shell and
-  no secret in arguments. Credentials must be nonempty and at most 4,096 bytes;
-  unavailable items fail closed. HTTP is permitted only for a loopback test origin. Pass the name as `secret` to `fill`,
+  is five seconds across grants; when that budget is exhausted, MCP still
+  starts and grants not yet resolved are unavailable for that session. Restart
+  MCP to refresh cached values. It uses fixed `blood-browser`, `NAME`, and
+  exact-origin attributes, with no shell and no secret in arguments. Credentials
+  must be nonempty and at most 4,096 bytes; unavailable items fail closed. HTTP is permitted only for a loopback test origin. Pass the name as `secret` to `fill`,
   not the value. Literal password fills are refused. The browser does not
   copy the launching environment into page processes. Once a secret is
   used, images and arbitrary evaluation are disabled for that browser,
