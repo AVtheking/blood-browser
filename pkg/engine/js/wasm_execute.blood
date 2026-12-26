@@ -174,8 +174,8 @@ priv fn execute(mut rt: js.Runtime, id: u32, func: u32, mut r: Vec<Slot>) fails 
             continue
         }
         if op >= 69 && op <= 196 || op >= 256 && op < 264 {
-            let x = r[a].lo
-            let y = r[a+1].lo
+            let x = r[base+b].lo
+            let y = if ins.c == NONE { ins.imm } else { r[base+ins.c].lo }
             let z = number(op,x,y) catch { Trap { msg } => fail trap(mut rt,msg) }
             r[a].lo = z
             continue
