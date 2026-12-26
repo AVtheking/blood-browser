@@ -45,11 +45,12 @@ priv fn cert_sans(leaf: [u8], san: Option<std.bytes.Span>) -> Option<Vec<str>> {
         if end > leaf.len() { return .None }
         if item.tag == 0x82 { out.push(std.text.from_utf8_lossy(leaf[at..end])) }
         else if item.tag == 0x87 && item.body.len == 4 {
-            out.push("${leaf[at].to_u64()}.${leaf[at + 1].to_u64()}.${leaf[at + 2].to_u64()}.${leaf[at + 3].to_u64()}")
+            let octets: [u8; 4] = [leaf[at], leaf[at + 1], leaf[at + 2], leaf[at + 3]]
+            out.push(std.sys.Ipv4Addr.from_octets(octets).text())
         } else if item.tag == 0x87 && item.body.len == 16 {
-            let parts: Vec<str> = []
-            for i in 0..8 { parts.push(std.text.fmt_hex_u64(((leaf[at + i * 2].to_u16() << 8) | leaf[at + i * 2 + 1].to_u16()).to_u64(), 0)) }
-            out.push(std.text.join(parts, ":"))
+            let octets: [u8; 16] = [0; 16]
+            for i in 0..16 { octets[i] = leaf[at + i] }
+            out.push(std.sys.Ipv6Addr.from_octets(octets).text())
         }
     }
     .Some(out)
