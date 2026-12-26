@@ -21,7 +21,7 @@ wav.writeUInt32LE(8000, 40);
 let hits = {};
 const server = http.createServer((q, r) => {
   hits[q.url] = (hits[q.url] || 0) + 1;
-  if (q.url === "/" || q.url === "/child") {
+  if (q.url === "/" || q.url.startsWith("/?") || q.url === "/child") {
     r.writeHead(200, { "content-type": "text/html" });
     return r.end("<!doctype html><body>fixture</body>");
   }
@@ -74,7 +74,7 @@ function launch() {
     });
   });
 }
-async function probe(code) {
+async function probe(name) {
   let e, ws;
   try {
     e = await launch();
@@ -116,10 +116,10 @@ async function probe(code) {
       }),
       call = (method, params) => send(method, params, session.sessionId);
     await call("Runtime.enable");
-    await call("Page.navigate", { url: origin });
+    await call("Page.navigate", { url: origin + "/?" + name });
     await new Promise((r) => setTimeout(r, 100));
     const r = await call("Runtime.evaluate", {
-      expression: `(async()=>{${code}})().then(()=>({ok:true}),e=>({ok:false,error:String(e)}))`,
+      expression: `(${check})(location.search.slice(1)).then(()=>({ok:true}),e=>({ok:false,error:String(e)}))`,
       awaitPromise: true,
       returnByValue: true,
     });
@@ -168,9 +168,11 @@ async function check(name) {
     }
     return;
   }
+  let sourceErrors = 0;
   if (name === "child") {
     a.removeAttribute("src");
     a.innerHTML = '<source><source src="/bad.wav"><source src="/tone.wav">';
+    a.children[1].onerror = () => { sourceErrors++; };
   }
   if (name === "reset") {
     await load(a);
@@ -226,6 +228,7 @@ async function check(name) {
       a.networkState === 1,
     "bad metadata " + [a.duration, a.error, a.readyState, a.networkState],
   );
+  if (name === "child") assert(sourceErrors === 1, "missing source error");
   assert(events === (name === "reload" ? "ddm" : "dm"), "events " + events);
 }
 const rows = [];
@@ -239,7 +242,7 @@ for (const name of [
   "frame",
 ]) {
   const t = performance.now();
-  const result = await probe(`await (${check})(${JSON.stringify(name)})`);
+  const result = await probe(name);
   rows.push({ name, ...result, ms: Math.round(performance.now() - t) });
 }
 console.log(JSON.stringify({ rows, hits }));

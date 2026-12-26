@@ -21,7 +21,7 @@ pub fn HTMLMediaElement_ready_state(mut rt: js.Runtime, this: base.NodeId) -> u1
     if rt.host.html_api.media[i].duration.is_finite() { 1 } else { 0 }
 }
 pub fn HTMLMediaElement_network_state(rt: js.Runtime, this: base.NodeId) -> u16 { media_network_state(rt.host, this) }
-pub fn media_network_state(h: Host, this: base.NodeId) -> u16 {
+priv fn media_network_state(h: Host, this: base.NodeId) -> u16 {
     if h.html_api.media_ix.get_view(html_key(h, this)) is .Some(i) { return h.html_api.media[i].network }
     0
 }
@@ -63,7 +63,8 @@ pub struct HtmlMedia {
     pub tracks: Option<js.Root> = .None
     pub track: Option<js.Root> = .None
     pub node: base.NodeId = base.NO_NODE
-    pub candidates: Vec<str> = []
+    pub candidates: Vec<(base.NodeId, str)> = []
+    pub candidate: base.NodeId = base.NO_NODE
     pub generation: u64 = 0
     /// NETWORK_EMPTY, NETWORK_IDLE, NETWORK_LOADING, NETWORK_NO_SOURCE
     pub network: u16 = 0
@@ -304,14 +305,14 @@ priv fn media_request(mut h: Host, n: base.NodeId) {
     h.html_api.media[i].network = 0
     // Snapshot only direct source children, in reverse so pop() tries
     // them in document order. A present src always takes precedence.
-    let candidates: Vec<str> = []
+    let candidates: Vec<(base.NodeId, str)> = []
     if h.doc.has_attr(n, base.atom.SRC) {
-        candidates.push(base.own(attr_or_empty(h.doc, n, base.atom.SRC)))
+        candidates.push((n, base.own(attr_or_empty(h.doc, n, base.atom.SRC))))
     } else {
         let child = h.doc.at(n).last
         while child.is_some() {
             if h.doc.is_element(child, base.atom.SOURCE) {
-                candidates.push(base.own(attr_or_empty(h.doc, child, base.atom.SRC)))
+                candidates.push((child, base.own(attr_or_empty(h.doc, child, base.atom.SRC))))
             }
             child = h.doc.at(child).prev
         }
@@ -320,12 +321,19 @@ priv fn media_request(mut h: Host, n: base.NodeId) {
     if !h.html_api.media[i].candidates.is_empty() { next_media_source(mut h, i, generation) }
 }
 
+priv fn source_failed(mut h: Host, i: u32, generation: u64, source: base.NodeId) {
+    if h.o.scripts && source != h.html_api.media[i].node {
+        h.view.scripts.media_events.push((i, generation, source, "error"))
+    }
+}
+
 priv fn next_media_source(mut h: Host, i: u32, generation: u64) {
     let n = h.html_api.media[i].node
     while !h.html_api.media[i].candidates.is_empty() {
-        let src = h.html_api.media[i].candidates.pop() ?? ""
-        if src.is_empty() { continue }
-        let .Some(url) = h.resolve(src) else { continue }
+        let (source, src) = h.html_api.media[i].candidates.pop() ?? (n, "")
+        if src.is_empty() { source_failed(mut h, i, generation, source); continue }
+        let .Some(url) = h.resolve(src) else { source_failed(mut h, i, generation, source); continue }
+        h.html_api.media[i].candidate = source
         h.html_api.media[i].url = url.clone()
         h.html_api.media[i].network = 2
         let cors = h.doc.has_attr(n, base.atom.CROSSORIGIN)
@@ -339,18 +347,23 @@ priv fn next_media_source(mut h: Host, i: u32, generation: u64) {
         return
     }
     h.html_api.media[i].network = 3
-    if h.o.scripts { h.view.scripts.media_events.push((i, generation, "error")) }
+    if h.o.scripts { h.view.scripts.media_events.push((i, generation, n, "error")) }
 }
 
 priv fn media_arrived(mut h: Host, i: u32, generation: u64, bytes: Option<Vec<u8>>) {
     if i >= h.html_api.media.len() || h.html_api.media[i].generation != generation { return }
+    let n = h.html_api.media[i].node
     if bytes is .Some(data) && pcm_wav_metadata(data) is .Some(info) {
         h.html_api.media[i].duration = info.duration
         h.html_api.media[i].network = 1
         if h.o.scripts {
-            h.view.scripts.media_events.push((i, generation, "durationchange"))
-            h.view.scripts.media_events.push((i, generation, "loadedmetadata"))
+            h.view.scripts.media_events.push((i, generation, n, "durationchange"))
+            h.view.scripts.media_events.push((i, generation, n, "loadedmetadata"))
         }
         h.html_api.media[i].candidates.clear()
-    } else { next_media_source(mut h, i, generation) }
+    } else {
+        let source = h.html_api.media[i].candidate
+        source_failed(mut h, i, generation, source)
+        next_media_source(mut h, i, generation)
+    }
 }
